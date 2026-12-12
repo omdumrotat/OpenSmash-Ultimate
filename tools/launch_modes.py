@@ -61,12 +61,13 @@ def load_selection(root):
         return {
             "mods": set(data.get("mods", [])),
             "plugins": set(data.get("plugins", [])),
+            "client_cosmetics": bool(data.get("client_cosmetics", True)),
         }
     except (OSError, ValueError):
-        return {"mods": set(), "plugins": set()}
+        return {"mods": set(), "plugins": set(), "client_cosmetics": True}
 
 
-def save_selection(root, chosen_mods, chosen_plugins, visible_mods=None, visible_plugins=None):
+def save_selection(root, chosen_mods, chosen_plugins, visible_mods=None, visible_plugins=None, client_cosmetics=None):
     preset = load_selection(root)
     chosen_mods = set(chosen_mods)
     chosen_plugins = set(chosen_plugins)
@@ -78,14 +79,20 @@ def save_selection(root, chosen_mods, chosen_plugins, visible_mods=None, visible
         kept_plugins = (preset["plugins"] - set(visible_plugins)) | chosen_plugins
     else:
         kept_plugins = chosen_plugins
+    cc = preset["client_cosmetics"] if client_cosmetics is None else bool(client_cosmetics)
     path = selection_path(root)
     os.makedirs(os.path.dirname(path), exist_ok=True)
     tmp = path + ".tmp"
+    payload = {
+        "mods": sorted(kept_mods),
+        "plugins": sorted(kept_plugins),
+        "client_cosmetics": cc,
+    }
     with open(tmp, "w", encoding="utf-8", newline="\n") as f:
-        json.dump({"mods": sorted(kept_mods), "plugins": sorted(kept_plugins)}, f, indent=1)
+        json.dump(payload, f, indent=1)
         f.write("\n")
     os.replace(tmp, path)
-    return {"mods": sorted(kept_mods), "plugins": sorted(kept_plugins)}
+    return payload
 
 
 def load_last_profile(root):
@@ -191,6 +198,11 @@ def plugin_module_name(root, filename):
     return stem[3:] if stem.startswith("lib") else stem
 
 
+def is_client_cosmetic_tags(tags):
+    """True when a mod only touches visual/audio assets without modifying HDR's own folders."""
+    return "visual/audio" in tags and "REPLACES-HDR" not in tags
+
+
 def list_online_options(tree):
     root = tree.root
     state = tree.load()
@@ -209,6 +221,7 @@ def list_online_options(tree):
             "desc": desc,
             "tags": ["GAMEPLAY"] if risky else ["visual/audio"],
             "risky": risky,
+            "client_cosmetic": not risky,
             "selected": pfn in preset["plugins"],
             "enabled": True,
         })
@@ -226,6 +239,7 @@ def list_online_options(tree):
             "desc": " ".join(tags),
             "tags": tags,
             "risky": risky,
+            "client_cosmetic": is_client_cosmetic_tags(tags),
             "selected": name in preset["mods"],
             "enabled": bool(state["mods"].get(name, {}).get("enabled")),
         })
@@ -234,6 +248,7 @@ def list_online_options(tree):
         "hdr_installed": bool(hdr.installed(tree)),
         "hdr_version": hdr.installed(tree) or "",
         "last_profile": load_last_profile(root),
+        "client_cosmetics": preset["client_cosmetics"],
         "entries": entries,
     }
 
@@ -496,23 +511,35 @@ def prepare_launch(tree, mode, log=print):
     ]
 
     kept_plugins = set()
+    client_cosmetics = False
     if mode == "no-hdr":
         hdr_on = False
         active_mods = enabled_non_hdr
+        reported_mods = list(active_mods)
     elif mode == "hdr-offline":
         hdr_on = True
         active_mods = hdr_folders + enabled_non_hdr
+        reported_mods = list(active_mods)
     else:  # hdr-online
         hdr_on = True
         sel = load_selection(tree.root)
         kept_mods = sel["mods"]
         kept_plugins = sel["plugins"]
+        client_cosmetics = bool(sel.get("client_cosmetics", True))
         online_non_hdr = [
             n for n in state["order"]
             if n not in HDR_MODS and not n.startswith(".") and n in kept_mods
             and os.path.isdir(os.path.join(tree.mods, n))
         ]
         active_mods = hdr_folders + online_non_hdr
+        if client_cosmetics:
+            owners = hdr_owners(tree.root)
+            reported_mods = list(hdr_folders) + [
+                n for n in online_non_hdr
+                if not is_client_cosmetic_tags(mod_tags(os.path.join(tree.mods, n), owners))
+            ]
+        else:
+            reported_mods = list(active_mods)
 
     # 1. Sync HDR conflict backups and SUTE/config patches for the active set.
     sync_hdr_conflicts(tree.root, set(active_mods), hdr_on, log)
@@ -532,8 +559,10 @@ def prepare_launch(tree, mode, log=print):
     shutil.copyfile(tree.vanilla_cfg, tree.cfg)
     os.makedirs(tree.work, exist_ok=True)
     with open(os.path.join(tree.work, "applied.json"), "w", encoding="utf-8") as f:
-        json.dump({"mods": active_mods, "files": 0, "skipped": {}, "arcropolis": True}, f)
+        json.dump({"mods": reported_mods, "files": 0, "skipped": {}, "arcropolis": True}, f)
 
     save_last_profile(tree.root, mode)
-    log(f"Prepared {mode}: {len(active_mods)} mod(s) ({len(written)} data root(s)), {len(plugins)} plugin(s)")
-    return {"mode": mode, "mods": len(active_mods), "plugins": plugins}
+    hidden_n = len(active_mods) - len(reported_mods)
+    extra_note = f", {hidden_n} client-side cosmetic(s) hidden from online check" if hidden_n else ""
+    log(f"Prepared {mode}: {len(active_mods)} mod(s) ({len(written)} data root(s)), {len(plugins)} plugin(s){extra_note}")
+    return {"mode": mode, "mods": len(active_mods), "reported_mods": len(reported_mods), "client_cosmetics": client_cosmetics, "plugins": plugins}

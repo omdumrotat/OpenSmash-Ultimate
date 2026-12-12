@@ -380,6 +380,7 @@ def main(argv):
                 payload.get("plugins", []),
                 visible_mods=payload.get("visible_mods"),
                 visible_plugins=payload.get("visible_plugins"),
+                client_cosmetics=payload.get("client_cosmetics"),
             )
             return result(True, **saved)
         if cmd == "launch-prepare":

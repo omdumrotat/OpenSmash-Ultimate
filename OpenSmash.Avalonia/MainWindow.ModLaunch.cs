@@ -27,6 +27,7 @@ public sealed partial class MainWindow
         public string Desc { get; init; } = "";
         public List<string> Tags { get; init; } = new();
         public bool Risky { get; init; }
+        public bool ClientCosmetic { get; init; }
         public bool Selected { get; set; }
         public bool Enabled { get; init; } = true;
     }
@@ -36,6 +37,7 @@ public sealed partial class MainWindow
         public bool HdrInstalled { get; init; }
         public string HdrVersion { get; init; } = "";
         public string LastProfile { get; init; } = "hdr-offline";
+        public bool ClientCosmetics { get; set; } = true;
         public List<OnlineEntry> Entries { get; init; } = new();
     }
 
@@ -49,6 +51,7 @@ public sealed partial class MainWindow
         bool installed = root.TryGetProperty("hdr_installed", out var hi) && hi.GetBoolean();
         string version = root.TryGetProperty("hdr_version", out var hv) ? (hv.GetString() ?? "") : "";
         string last = root.TryGetProperty("last_profile", out var lp) ? (lp.GetString() ?? "hdr-offline") : "hdr-offline";
+        bool clientCosmetics = !root.TryGetProperty("client_cosmetics", out var cc) || cc.GetBoolean();
         var entries = new List<OnlineEntry>();
         if (root.TryGetProperty("entries", out var arr) && arr.ValueKind == JsonValueKind.Array)
         {
@@ -65,6 +68,7 @@ public sealed partial class MainWindow
                     Desc = el.TryGetProperty("desc", out var d) ? (d.GetString() ?? "") : "",
                     Tags = tags,
                     Risky = el.TryGetProperty("risky", out var r) && r.GetBoolean(),
+                    ClientCosmetic = el.TryGetProperty("client_cosmetic", out var cm) && cm.GetBoolean(),
                     Selected = el.TryGetProperty("selected", out var s) && s.GetBoolean(),
                     Enabled = !el.TryGetProperty("enabled", out var en) || en.GetBoolean(),
                 });
@@ -75,18 +79,21 @@ public sealed partial class MainWindow
             HdrInstalled = installed,
             HdrVersion = version,
             LastProfile = last,
+            ClientCosmetics = clientCosmetics,
             Entries = entries,
         };
     }
 
-    async Task SaveHdrOnlineSelection(Project project, List<OnlineEntry> entries)
+    async Task SaveHdrOnlineSelection(Project project, OnlineListData data)
     {
+        var entries = data.Entries;
         var payload = new
         {
             mods = entries.Where(e => e.Kind == "mods" && e.Selected).Select(e => e.Name).ToArray(),
             plugins = entries.Where(e => e.Kind == "plugins" && e.Selected).Select(e => e.Name).ToArray(),
             visible_mods = entries.Where(e => e.Kind == "mods").Select(e => e.Name).ToArray(),
             visible_plugins = entries.Where(e => e.Kind == "plugins").Select(e => e.Name).ToArray(),
+            client_cosmetics = data.ClientCosmetics,
         };
         Directory.CreateDirectory(project.PathIn("build"));
         string tmp = project.PathIn("build", "hdr_online_selection_save.tmp.json");
@@ -141,10 +148,10 @@ public sealed partial class MainWindow
                 if (step2 == "hdr-offline") return "hdr-offline";
 
                 // Step 3: HDR Online Mode -> Pick mods/plugins to keep
-                string? step3 = await AskHdrOnlineSelection(data.Entries);
+                string? step3 = await AskHdrOnlineSelection(data);
                 if (step3 == null) return null;
                 if (step3 == "back") continue;
-                await SaveHdrOnlineSelection(project, data.Entries);
+                await SaveHdrOnlineSelection(project, data);
                 return "hdr-online";
             }
         }
@@ -655,13 +662,15 @@ public sealed partial class MainWindow
         await window.ShowDialog(this);
     }
 
-    async Task<string?> AskHdrOnlineSelection(List<OnlineEntry> entries)
+    async Task<string?> AskHdrOnlineSelection(OnlineListData data)
     {
+        var entries = data.Entries;
         var original = entries.Select(e => e.Selected).ToArray();
+        bool originalClientCosmetics = data.ClientCosmetics;
         var rootGrid = new Grid
         {
             Margin = new Thickness(20),
-            RowDefinitions = new RowDefinitions("Auto,Auto,*,Auto,Auto"),
+            RowDefinitions = new RowDefinitions("Auto,Auto,Auto,*,Auto,Auto"),
             RowSpacing = 10,
         };
         var window = new Window
@@ -714,7 +723,27 @@ public sealed partial class MainWindow
         Grid.SetRow(toolRow, 1);
         rootGrid.Children.Add(toolRow);
 
-        // Row 2: Scrollable list of entries
+        // Row 2: Client-side cosmetics online matching toggle
+        var cosmeticToggle = new CheckBox
+        {
+            IsChecked = data.ClientCosmetics,
+            Content = "Allow client-side visual/audio skins online (hide non-gameplay visual/audio mods from online mod check)",
+            FontSize = 12.5,
+            Foreground = Brush.Parse("#E5E7EB"),
+        };
+        var cosmeticBox = new Border
+        {
+            Background = Brush.Parse("#181822"),
+            BorderBrush = Brush.Parse("#2F3346"),
+            BorderThickness = new Thickness(1),
+            CornerRadius = new CornerRadius(6),
+            Padding = new Thickness(10, 6),
+            Child = cosmeticToggle,
+        };
+        Grid.SetRow(cosmeticBox, 2);
+        rootGrid.Children.Add(cosmeticBox);
+
+        // Row 3: Scrollable list of entries
         var listPanel = new StackPanel { Spacing = 2 };
         var scroll = new ScrollViewer
         {
@@ -731,10 +760,10 @@ public sealed partial class MainWindow
             Padding = new Thickness(6),
             Child = scroll,
         };
-        Grid.SetRow(listBorder, 2);
+        Grid.SetRow(listBorder, 3);
         rootGrid.Children.Add(listBorder);
 
-        // Row 3: Dynamic warning banner
+        // Row 4: Dynamic warning banner
         var warnText = new TextBlock
         {
             FontSize = 12,
@@ -749,10 +778,10 @@ public sealed partial class MainWindow
             Padding = new Thickness(12, 8),
             Child = warnText,
         };
-        Grid.SetRow(warnBox, 3);
+        Grid.SetRow(warnBox, 4);
         rootGrid.Children.Add(warnBox);
 
-        // Row 4: Footer buttons
+        // Row 5: Footer buttons
         var footer = new Grid { ColumnDefinitions = new ColumnDefinitions("Auto,*,Auto") };
         var leftBtns = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8 };
         var backBtn = new Button { Content = "← Back", Padding = new Thickness(16, 8) };
@@ -772,7 +801,7 @@ public sealed partial class MainWindow
         Grid.SetColumn(playBtn, 2);
         footer.Children.Add(leftBtns);
         footer.Children.Add(playBtn);
-        Grid.SetRow(footer, 4);
+        Grid.SetRow(footer, 5);
         rootGrid.Children.Add(footer);
 
         // Build row UI controls once; filter toggles visibility cleanly.
@@ -783,12 +812,25 @@ public sealed partial class MainWindow
             int ticked = entries.Count(e => e.Selected);
             int tickedMods = entries.Count(e => e.Kind == "mods" && e.Selected);
             int tickedPlugins = entries.Count(e => e.Kind == "plugins" && e.Selected);
-            countBlock.Text = $"HDR + core HDR plugins always stay enabled. {ticked} ticked ({tickedMods} mod(s), {tickedPlugins} plugin(s)). Choices are saved automatically.";
+            int clientHidden = data.ClientCosmetics
+                ? entries.Count(e => e.Kind == "mods" && e.Selected && e.ClientCosmetic)
+                : 0;
+            int syncedExtra = tickedMods - clientHidden;
+            string syncNote = data.ClientCosmetics
+                ? (syncedExtra == 0
+                    ? $"Online check: stock HDR ({clientHidden} visual/audio mod(s) client-side only)."
+                    : $"Online check: HDR + {syncedExtra} synced mod(s) ({clientHidden} visual/audio client-side only).")
+                : $"Online check (strict): HDR + all {tickedMods} ticked mod(s) must match opponent.";
+            countBlock.Text = $"HDR + core HDR plugins stay on. {ticked} ticked ({tickedMods} mod(s), {tickedPlugins} plugin(s)). {syncNote}";
 
             var warnings = new List<string>();
             var riskyMods = entries.Where(e => e.Kind == "mods" && e.Selected && e.Tags.Any(t => GameplayTags.Contains(t))).ToList();
             if (riskyMods.Count > 0)
                 warnings.Add($"WARNING: {riskyMods.Count} ticked mod(s) touch gameplay data ({string.Join(", ", riskyMods.Take(4).Select(m => m.Name))}{(riskyMods.Count > 4 ? ", ..." : "")}) — both players need the exact same files or you may desync.");
+
+            var hdrOverrideMods = entries.Where(e => e.Kind == "mods" && e.Selected && e.Tags.Contains("REPLACES-HDR") && !e.Tags.Any(t => GameplayTags.Contains(t))).ToList();
+            if (data.ClientCosmetics && hdrOverrideMods.Count > 0)
+                warnings.Add($"NOTE: {hdrOverrideMods.Count} ticked mod(s) override HDR files (REPLACES-HDR: {string.Join(", ", hdrOverrideMods.Take(3).Select(m => m.Name))}{(hdrOverrideMods.Count > 3 ? ", ..." : "")}), which changes the HDR folder hash — untick them to match friends on stock HDR.");
 
             var skelMods = entries.Where(e => e.Kind == "mods" && e.Selected && e.Tags.Contains("SKEL") && !e.Tags.Any(t => GameplayTags.Contains(t))).ToList();
             if (skelMods.Count > 0)
@@ -913,12 +955,20 @@ public sealed partial class MainWindow
             RefreshSummary();
         };
 
+        cosmeticToggle.IsCheckedChanged += (_, _) =>
+        {
+            data.ClientCosmetics = cosmeticToggle.IsChecked == true;
+            RefreshSummary();
+        };
+
         visBtn.Click += (_, _) =>
         {
             suppress = true;
             foreach (var (entry, _, cb) in rowControls)
             {
-                bool keep = !entry.Risky;
+                bool keep = data.ClientCosmetics
+                    ? (entry.Kind == "mods" ? entry.ClientCosmetic : !entry.Risky)
+                    : !entry.Risky;
                 entry.Selected = keep;
                 cb.IsChecked = keep;
             }
@@ -929,6 +979,7 @@ public sealed partial class MainWindow
         void RestoreOriginal()
         {
             for (int i = 0; i < entries.Count; i++) entries[i].Selected = original[i];
+            data.ClientCosmetics = originalClientCosmetics;
         }
 
         backBtn.Click += (_, _) => { RestoreOriginal(); window.Close("back"); };
