@@ -453,23 +453,67 @@ def resolve_new_hdr_conflicts(tree, active_mods, log=print):
     return added
 
 
-def update_and_patch(tree, force_repatch=False, rebuild=True, progress=None, log=print):
-    """Find latest HDR prerelease, update if newer (or re-patch if forced), apply all patches, and rebuild."""
+def check_hdr(tree):
+    """Check HDR status & latest prerelease, working both when HDR is installed and when not installed yet."""
+    have = hdr.installed(tree) or ""
+    if have:
+        info = hdr.check(tree)
+        info["installed_flag"] = True
+        return info
+    try:
+        rels = hdr.releases()
+    except hdr.Error:
+        rels = []
+    newest = next((r for r in rels if hdr.FULL_ASSET in r["assets"]), None)
+    if newest:
+        a = newest["assets"][hdr.FULL_ASSET]
+        return {
+            "installed": "",
+            "installed_flag": False,
+            "latest": newest["tag"],
+            "newer": True,
+            "delta": False,
+            "asset": hdr.FULL_ASSET,
+            "size": a.get("size", 0),
+        }
+    return {
+        "installed": "",
+        "installed_flag": False,
+        "latest": hdr.VERSION,
+        "newer": True,
+        "delta": False,
+        "asset": hdr.FULL_ASSET,
+        "size": hdr.SIZE,
+    }
+
+
+def update_and_patch(tree, force_repatch=False, rebuild=True, package=None, progress=None, log=print):
+    """Install or update HDR prerelease (or from a local package), apply all OpenSmash patches, and rebuild."""
     def pct(p):
         if progress:
             progress(max(0, min(100, int(p))))
 
+    os.makedirs(tree.mods, exist_ok=True)
     pct(2)
     old_ver = hdr.installed(tree) or ""
-    check_info = hdr.check(tree)
-    latest = check_info.get("latest", "")
-    newer = bool(check_info.get("newer"))
-    log(f"Installed HDR: {old_ver or '(none)'} | Latest prerelease: {latest} | Update available: {newer}")
+    fresh_install = not bool(old_ver)
 
-    if not newer and not force_repatch:
+    if package:
+        check_info = {"installed": old_ver, "installed_flag": not fresh_install, "latest": os.path.basename(package), "newer": True, "delta": False}
+        latest = os.path.basename(package)
+        newer = True
+        log(f"Installing HDR from local package: {package}")
+    else:
+        check_info = check_hdr(tree)
+        latest = check_info.get("latest", "")
+        newer = bool(check_info.get("newer"))
+        log(f"Installed HDR: {old_ver or '(none)'} | Latest prerelease: {latest} | Update available: {newer}")
+
+    if not fresh_install and not package and not newer and not force_repatch:
         pct(100)
         return {
             "updated": False,
+            "installed_fresh": False,
             "already_latest": True,
             "old_version": old_ver,
             "new_version": old_ver,
@@ -482,7 +526,7 @@ def update_and_patch(tree, force_repatch=False, rebuild=True, progress=None, log
     # Remember user's full enabled mod set for conflict syncing and last launch profile.
     state = tree.load()
     all_enabled = [n for n in state["order"] if state["mods"].get(n, {}).get("enabled")]
-    last_profile = launch_modes.load_last_profile(tree.root)
+    last_profile = launch_modes.load_last_profile(tree.root) if not fresh_install else "hdr-offline"
 
     # Preserve custom info_melee layout.arc (ink gauge colors) in case a full package wipes hdr-assets.
     info_melee_path = os.path.join(tree.mods, "hdr-assets", INFO_MELEE_REL)
@@ -498,15 +542,29 @@ def update_and_patch(tree, force_repatch=False, rebuild=True, progress=None, log
     plugin_path = os.path.join(tree.mods, "hdr", "plugin.nro")
     old_plugin_sha = hashlib.sha256(open(plugin_path, "rb").read()).hexdigest() if os.path.isfile(plugin_path) else ""
 
-    if newer:
+    def dl_progress(done, total=1):
+        frac = (done / total) if total else 0.0
+        pct(10 + frac * 55)
+
+    if package:
+        pct(8)
+        if not fresh_install:
+            launch_modes.sync_hdr_conflicts(tree.root, set(), hdr_on=True, log=log)
+        st = hdr.install(tree, package, log=log)
+        hdr.set_on(tree, True, log=log)
+        updated = True
+        new_ver = st.get("installed") or hdr.installed(tree) or latest
+    elif fresh_install:
+        pct(6)
+        log("Downloading and installing latest HDR prerelease from GitHub...")
+        st = hdr.download(tree, progress=dl_progress, log=log)
+        hdr.set_on(tree, True, log=log)
+        updated = True
+        new_ver = st.get("installed") or hdr.installed(tree) or latest
+    elif newer:
         pct(6)
         log("Restoring backed-up HDR conflict files before applying update...")
         launch_modes.sync_hdr_conflicts(tree.root, set(), hdr_on=True, log=log)
-
-        def dl_progress(done, total=1):
-            frac = (done / total) if total else 0.0
-            pct(10 + frac * 55)
-
         updated = hdr.update(tree, progress=dl_progress, log=log)
         new_ver = hdr.installed(tree) or latest
 
@@ -566,7 +624,8 @@ def update_and_patch(tree, force_repatch=False, rebuild=True, progress=None, log
             dump_hdr_nro = os.path.join(tree.root, "dump", "nro", "hdr.nro")
             if os.path.isfile(dump_hdr_nro):
                 os.remove(dump_hdr_nro)
-        log("Rebuilding & linking updated HDR plugin into OpenSmash...")
+        log("Syncing & building HDR plugins into OpenSmash...")
+        skyline.sync(tree.root, log=log, jobs=skyline.build_jobs())
         rc = skyline.build(tree.root, skyline.build_jobs(), log=log)
         if rc != 0:
             raise mods.Error(f"Plugin build/link failed (exit {rc}). Check the log above.")
@@ -581,7 +640,8 @@ def update_and_patch(tree, force_repatch=False, rebuild=True, progress=None, log
     log(f"Done! HDR {new_ver} is updated, patched, and ready to play.")
     return {
         "updated": updated,
-        "already_latest": not newer,
+        "installed_fresh": fresh_install,
+        "already_latest": (not fresh_install) and (not newer) and (not package),
         "old_version": old_ver,
         "new_version": new_ver,
         "patched_symbols": patched_symbols,

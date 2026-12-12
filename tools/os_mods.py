@@ -403,23 +403,32 @@ def main(argv):
                     log(f"percent {pct}")
             st = hdr.download(tree, progress, log)
             return result(True, version=st["installed"])
-        if cmd == "hdr-check":   # (the launcher, HDR mode's start: a newer HDR to offer)
+        if cmd == "hdr-check":   # (the launcher, HDR mode's start / Install & Update HDR dialog)
+            import hdr_updater
             try:
-                return result(True, **hdr.check(tree))
+                return result(True, **hdr_updater.check_hdr(tree))
             except hdr.Error as e:   # (offline, say: nothing to offer, the game starts)
-                return result(True, newer=False, reason=str(e))
+                return result(True, installed=hdr.installed(tree) or "", installed_flag=bool(hdr.installed(tree)), newer=False, reason=str(e))
         if cmd == "hdr-patch-update":
             import hdr_updater
-            force = "--force" in argv[2:]
-            no_rebuild = "--no-rebuild" in argv[2:]
+            args_rest = argv[2:]
+            force = "--force" in args_rest
+            no_rebuild = "--no-rebuild" in args_rest
+            package = None
+            if "--package" in args_rest:
+                idx = args_rest.index("--package")
+                if idx + 1 >= len(args_rest):
+                    raise mods.Error("--package requires a zip or folder path")
+                package = args_rest[idx + 1]
             last = [-1]
 
             def progress(pct):
-                if pct != last[0]:
-                    last[0] = pct
-                    log(f"percent {pct}")
+                p = int(pct)
+                if p != last[0]:
+                    last[0] = p
+                    log(f"percent {p}")
 
-            info = hdr_updater.update_and_patch(tree, force_repatch=force, rebuild=not no_rebuild, progress=progress, log=log)
+            info = hdr_updater.update_and_patch(tree, force_repatch=force, rebuild=not no_rebuild, package=package, progress=progress, log=log)
             return result(True, **info)
         if cmd == "hdr-update":
             last = [-1]

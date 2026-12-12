@@ -174,6 +174,7 @@ public sealed partial class MainWindow : Window
                 case "act:browse":Surface.Navigate("mods_browser");Surface.EnsureMarketplace();break;
                 case "act:check":await CheckMods();break;
                 case "act:share":Surface.ShowSharePrompt();break;
+                case "act:hdr":await OpenHdrManager();break;
                 case "mods:export":await ShareModList(true);break;
                 case "mods:import":await ShareModList(false);break;
                 case "mods:update":foreach(var update in Surface.ModUpdates)await ModCommand("install",[update.gb,update.file]);break;
@@ -262,7 +263,7 @@ public sealed partial class MainWindow : Window
         if(_closed)return;
         if(await CheckStaleGame(p))return;   // (v0.5.5: a game not rebuilt after an update said first; Play again starts it as it is)
         string? modLaunchProfile=null;
-        if(Surface.LaunchMode!="vanilla"&&Directory.Exists(p.PathIn("mods"))&&File.Exists(p.PathIn("mods","mods.json")))
+        if(Surface.LaunchMode!="vanilla")
         {
             modLaunchProfile=await ChooseModdedLaunchMode(p);
             if(modLaunchProfile==null)return;
@@ -271,10 +272,13 @@ public sealed partial class MainWindow : Window
         try
         {
             await Task.Delay(150); // Give the starting state its first frame before preparing mods.
-            if(Directory.Exists(p.PathIn("mods"))&&File.Exists(p.PathIn("mods","mods.json")))
+            if(Surface.LaunchMode!="vanilla"&&modLaunchProfile is "no-hdr" or "hdr-offline" or "hdr-online")
+            {
+                await ModCommand("launch-prepare",new[]{modLaunchProfile},refresh:false);
+            }
+            else if(Directory.Exists(p.PathIn("mods"))&&File.Exists(p.PathIn("mods","mods.json")))
             {
                 if(Surface.LaunchMode=="vanilla")await ModCommand("vanilla",refresh:false);
-                else if(modLaunchProfile is "no-hdr" or "hdr-offline" or "hdr-online")await ModCommand("launch-prepare",new[]{modLaunchProfile},refresh:false);
                 else await ModCommand("apply",refresh:false);
             }
             Directory.CreateDirectory(p.PathIn("build"));

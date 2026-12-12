@@ -502,6 +502,7 @@ def _write_plugins_txt(tree, mode, kept_plugins, log):
 def prepare_launch(tree, mode, log=print):
     if mode not in ("no-hdr", "hdr-offline", "hdr-online"):
         raise mods.Error(f"unknown launch mode: {mode}")
+    os.makedirs(tree.mods, exist_ok=True)
     mods.vanilla_cfg(tree)
     state = tree.load()
     hdr_folders = [m for m in HDR_MODS if os.path.isdir(os.path.join(tree.mods, m))]

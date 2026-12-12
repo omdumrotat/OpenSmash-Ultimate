@@ -5,6 +5,7 @@ using Avalonia.Controls.Primitives;
 using Avalonia.Input;
 using Avalonia.Layout;
 using Avalonia.Media;
+using Avalonia.Platform.Storage;
 using Avalonia.Threading;
 using OpenSmash.Core;
 using OpenSmash.Launcher;
@@ -113,24 +114,52 @@ public sealed partial class MainWindow
         }
     }
 
+    async Task OpenHdrManager()
+    {
+        if (Surface.OperationRunning || Surface.GameRunning || Surface.IsInstalling) return;
+        var project = RequireProject();
+        bool installed = false;
+        string version = "";
+        try
+        {
+            var data = await LoadHdrOnlineList();
+            if (data != null) { installed = data.HdrInstalled; version = data.HdrVersion; }
+        }
+        catch (Exception)
+        {
+            installed = File.Exists(project.PathIn("dump", "hdr", "installed.json")) || Directory.Exists(project.PathIn("mods", "hdr"));
+        }
+        await ShowHdrUpdateDialog(project, installed, version);
+        Surface.InvalidateVisual();
+    }
+
     async Task<string?> ChooseModdedLaunchMode(Project project)
     {
-        OnlineListData? data;
+        OnlineListData? data = null;
         try { data = await LoadHdrOnlineList(); }
-        catch (Exception) { return "apply"; }
-        if (data == null || !data.HdrInstalled) return "apply";
+        catch (Exception) { }
+        data ??= new OnlineListData
+        {
+            HdrInstalled = File.Exists(project.PathIn("dump", "hdr", "installed.json")) || Directory.Exists(project.PathIn("mods", "hdr")),
+            HdrVersion = "",
+            LastProfile = "no-hdr",
+            ClientCosmetics = true,
+            Entries = new List<OnlineEntry>(),
+        };
 
         while (true)
         {
-            string? step1 = await AskHdrOrNoHdr(data.HdrVersion, data.LastProfile);
+            string? step1 = await AskHdrOrNoHdr(data.HdrInstalled, data.HdrVersion, data.LastProfile);
             if (step1 == null) return null;
             if (step1 == "update-hdr")
             {
-                await ShowHdrUpdateDialog(project, data.HdrVersion);
+                await ShowHdrUpdateDialog(project, data.HdrInstalled, data.HdrVersion);
                 try { data = await LoadHdrOnlineList() ?? data; } catch (Exception) { }
+                Surface.InvalidateVisual();
                 continue;
             }
             if (step1 == "no-hdr") return "no-hdr";
+            if (!data.HdrInstalled) continue;
 
             // Step 2: HDR -> Offline Mode or Online Mode
             while (true)
@@ -141,8 +170,9 @@ public sealed partial class MainWindow
                 if (step2 == "back") break;
                 if (step2 == "update-hdr")
                 {
-                    await ShowHdrUpdateDialog(project, data.HdrVersion);
+                    await ShowHdrUpdateDialog(project, data.HdrInstalled, data.HdrVersion);
                     try { data = await LoadHdrOnlineList() ?? data; } catch (Exception) { }
+                    Surface.InvalidateVisual();
                     continue;
                 }
                 if (step2 == "hdr-offline") return "hdr-offline";
@@ -208,18 +238,18 @@ public sealed partial class MainWindow
         };
     }
 
-    static Button UpdateHdrButton() => new()
+    static Button UpdateHdrButton(bool hdrInstalled = true) => new()
     {
-        Content = "Update HDR…",
+        Content = hdrInstalled ? "Update HDR…" : "Install HDR…",
         Padding = new Thickness(14, 8),
-        Background = Brush.Parse("#1D2636"),
-        BorderBrush = Brush.Parse("#3B82F6"),
+        Background = Brush.Parse(hdrInstalled ? "#1D2636" : "#2D1820"),
+        BorderBrush = Brush.Parse(hdrInstalled ? "#3B82F6" : "#E11D48"),
         BorderThickness = new Thickness(1),
-        Foreground = Brush.Parse("#DBEAFE"),
+        Foreground = Brush.Parse(hdrInstalled ? "#DBEAFE" : "#FFE4E6"),
         FontWeight = FontWeight.SemiBold,
     };
 
-    async Task<string?> AskHdrOrNoHdr(string hdrVersion, string lastProfile)
+    async Task<string?> AskHdrOrNoHdr(bool hdrInstalled, string hdrVersion, string lastProfile)
     {
         var rows = new StackPanel { Margin = new Thickness(22), Spacing = 12 };
         var window = new Window
@@ -243,7 +273,9 @@ public sealed partial class MainWindow
         });
         rows.Children.Add(new TextBlock
         {
-            Text = $"Choose how to start your modded game ({(string.IsNullOrEmpty(hdrVersion) ? "HDR" : "HDR " + hdrVersion)} installed):",
+            Text = hdrInstalled
+                ? $"Choose how to start your modded game ({(string.IsNullOrEmpty(hdrVersion) ? "HDR" : "HDR " + hdrVersion)} installed):"
+                : "Choose how to start your modded game (HDR is not installed yet):",
             FontSize = 13,
             Foreground = Brush.Parse("#9CA3AF"),
             TextWrapping = TextWrapping.Wrap,
@@ -254,20 +286,27 @@ public sealed partial class MainWindow
             "1. Play Modded without HDR",
             "Runs your enabled mods on standard Smash Ultimate without HewDraw Remix or its stage plugins.",
             accent: false,
-            lastUsed: lastProfile == "no-hdr");
-        var withHdr = ChoiceCard(
-            "2 / HEWDRAW REMIX",
-            "2. Play Modded with HDR",
-            "Runs HewDraw Remix — next choose Offline Mode (all mods) or Online Mode (choose mods to keep).",
-            accent: true,
-            lastUsed: lastProfile is "hdr-offline" or "hdr-online");
+            lastUsed: hdrInstalled && lastProfile == "no-hdr");
+        var withHdr = hdrInstalled
+            ? ChoiceCard(
+                "2 / HEWDRAW REMIX",
+                "2. Play Modded with HDR",
+                "Runs HewDraw Remix — next choose Offline Mode (all mods) or Online Mode (choose mods to keep).",
+                accent: true,
+                lastUsed: lastProfile is "hdr-offline" or "hdr-online")
+            : ChoiceCard(
+                "2 / HEWDRAW REMIX (NOT INSTALLED)",
+                "2. Install HDR (HewDraw Remix)",
+                "Downloads the latest HDR prerelease from GitHub (or lets you pick a local ZIP), applies OpenSmash patches, and builds plugins.",
+                accent: true,
+                lastUsed: false);
 
         var footer = new Grid
         {
             ColumnDefinitions = new ColumnDefinitions("Auto,*,Auto"),
             Margin = new Thickness(0, 4, 0, 0),
         };
-        var updateBtn = UpdateHdrButton();
+        var updateBtn = UpdateHdrButton(hdrInstalled);
         var cancel = new Button { Content = "Cancel", Padding = new Thickness(18, 8) };
         Grid.SetColumn(updateBtn, 0);
         Grid.SetColumn(cancel, 2);
@@ -275,14 +314,14 @@ public sealed partial class MainWindow
         footer.Children.Add(cancel);
 
         noHdr.Click += (_, _) => window.Close("no-hdr");
-        withHdr.Click += (_, _) => window.Close("with-hdr");
+        withHdr.Click += (_, _) => window.Close(hdrInstalled ? "with-hdr" : "update-hdr");
         updateBtn.Click += (_, _) => window.Close("update-hdr");
         cancel.Click += (_, _) => window.Close(null);
         window.KeyDown += (_, e) =>
         {
             if (e.Key == Key.Escape) window.Close(null);
             else if (e.Key is Key.D1 or Key.NumPad1) window.Close("no-hdr");
-            else if (e.Key is Key.D2 or Key.NumPad2) window.Close("with-hdr");
+            else if (e.Key is Key.D2 or Key.NumPad2) window.Close(hdrInstalled ? "with-hdr" : "update-hdr");
         };
 
         rows.Children.Add(noHdr);
@@ -368,9 +407,11 @@ public sealed partial class MainWindow
         return await window.ShowDialog<string?>(this);
     }
 
-    async Task ShowHdrUpdateDialog(Project project, string installedVersion)
+    async Task ShowHdrUpdateDialog(Project project, bool hdrInstalled, string installedVersion)
     {
         bool running = false;
+        bool isInstalled = hdrInstalled;
+        string currentVer = installedVersion;
         bool updateAvailable = false;
 
         var rootGrid = new Grid
@@ -381,10 +422,10 @@ public sealed partial class MainWindow
         };
         var window = new Window
         {
-            Title = "Update & Patch HDR",
-            Width = 700,
-            Height = 520,
-            MinWidth = 560,
+            Title = isInstalled ? "Update & Patch HDR" : "Install & Patch HDR",
+            Width = 740,
+            Height = 530,
+            MinWidth = 580,
             MinHeight = 400,
             CanResize = true,
             WindowStartupLocation = WindowStartupLocation.CenterOwner,
@@ -395,16 +436,17 @@ public sealed partial class MainWindow
 
         // Row 0: Header
         var header = new StackPanel { Spacing = 3 };
-        header.Children.Add(new TextBlock
+        var headerTitle = new TextBlock
         {
-            Text = "UPDATE & PATCH HDR PRERELEASE",
+            Text = isInstalled ? "UPDATE & PATCH HDR PRERELEASE" : "INSTALL & PATCH HDR PRERELEASE",
             FontSize = 19,
             FontWeight = FontWeight.Bold,
             Foreground = Brushes.White,
-        });
+        };
+        header.Children.Add(headerTitle);
         header.Children.Add(new TextBlock
         {
-            Text = "Checks GitHub HDR-Development/HDR-PreReleases, downloads the latest package, re-applies your patches (plugin symbol-collision fix, CSS icon order, SUTE/conflict/voice sync, hdr-motion), and relinks OpenSmash.",
+            Text = "Checks GitHub HDR-Development/HDR-PreReleases, downloads the latest package (or installs from a local ZIP), applies OpenSmash patches (plugin symbol-collision fix, CSS icon order, conflict/voice sync, hdr-motion), and builds/links HDR plugins.",
             FontSize = 12,
             Foreground = Brush.Parse("#9CA3AF"),
             TextWrapping = TextWrapping.Wrap,
@@ -423,7 +465,9 @@ public sealed partial class MainWindow
         };
         var statusDetail = new TextBlock
         {
-            Text = $"Installed: {(string.IsNullOrEmpty(installedVersion) ? "(unknown)" : installedVersion)}",
+            Text = isInstalled
+                ? $"Installed: {(string.IsNullOrEmpty(currentVer) ? "(unknown)" : currentVer)}"
+                : "Installed: (not installed yet)",
             FontSize = 12.5,
             Foreground = Brush.Parse("#D1D5DB"),
             TextWrapping = TextWrapping.Wrap,
@@ -444,11 +488,17 @@ public sealed partial class MainWindow
         var actionRow = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8 };
         var updateNowBtn = new Button
         {
-            Content = "Update & Patch HDR",
+            Content = isInstalled ? "Update & Patch HDR" : "Install & Patch HDR",
             Padding = new Thickness(18, 8),
             FontWeight = FontWeight.Bold,
             Background = Brush.Parse("#E11D48"),
             Foreground = Brushes.White,
+            IsEnabled = false,
+        };
+        var localZipBtn = new Button
+        {
+            Content = "Install from ZIP…",
+            Padding = new Thickness(14, 8),
             IsEnabled = false,
         };
         var repatchBtn = new Button
@@ -464,6 +514,7 @@ public sealed partial class MainWindow
             IsEnabled = false,
         };
         actionRow.Children.Add(updateNowBtn);
+        actionRow.Children.Add(localZipBtn);
         actionRow.Children.Add(repatchBtn);
         actionRow.Children.Add(recheckBtn);
         Grid.SetRow(actionRow, 2);
@@ -526,6 +577,7 @@ public sealed partial class MainWindow
         async Task RunCheck()
         {
             updateNowBtn.IsEnabled = false;
+            localZipBtn.IsEnabled = false;
             repatchBtn.IsEnabled = false;
             recheckBtn.IsEnabled = false;
             statusTitle.Text = "Checking GitHub for latest HDR prerelease…";
@@ -538,25 +590,41 @@ public sealed partial class MainWindow
                 if (resLine == null) throw new InvalidOperationException(raw);
                 using var doc = JsonDocument.Parse(resLine[7..]);
                 var r = doc.RootElement;
+                if (r.TryGetProperty("installed_flag", out var ifEl)) isInstalled = ifEl.GetBoolean();
                 if (r.TryGetProperty("reason", out var reasonEl) && !string.IsNullOrEmpty(reasonEl.GetString()))
                 {
                     updateAvailable = false;
                     statusTitle.Text = "Could not check GitHub right now.";
                     statusTitle.Foreground = Brush.Parse("#FBBF24");
-                    statusDetail.Text = reasonEl.GetString();
-                    repatchBtn.IsEnabled = true;
+                    statusDetail.Text = reasonEl.GetString() + " You can still install from a local switch-package.zip.";
+                    localZipBtn.IsEnabled = true;
+                    repatchBtn.IsEnabled = isInstalled;
                     recheckBtn.IsEnabled = true;
                     return;
                 }
-                string inst = r.TryGetProperty("installed", out var iEl) ? (iEl.GetString() ?? installedVersion) : installedVersion;
+                string inst = r.TryGetProperty("installed", out var iEl) ? (iEl.GetString() ?? currentVer) : currentVer;
+                if (!string.IsNullOrEmpty(inst)) { isInstalled = true; currentVer = inst; }
                 string latest = r.TryGetProperty("latest", out var lEl) ? (lEl.GetString() ?? "") : "";
                 bool newer = r.TryGetProperty("newer", out var nEl) && nEl.GetBoolean();
                 bool delta = r.TryGetProperty("delta", out var dEl) && dEl.GetBoolean();
                 string asset = r.TryGetProperty("asset", out var aEl) ? (aEl.GetString() ?? "") : "";
                 long size = r.TryGetProperty("size", out var sEl) ? sEl.GetInt64() : 0;
-                updateAvailable = newer;
+                updateAvailable = !isInstalled || newer;
 
-                if (newer)
+                window.Title = isInstalled ? "Update & Patch HDR" : "Install & Patch HDR";
+                headerTitle.Text = isInstalled ? "UPDATE & PATCH HDR PRERELEASE" : "INSTALL & PATCH HDR PRERELEASE";
+
+                if (!isInstalled)
+                {
+                    double gb = size / (1024.0 * 1024.0 * 1024.0);
+                    statusTitle.Text = $"HDR is not installed — Latest prerelease: {latest}";
+                    statusTitle.Foreground = Brush.Parse("#6EE7B7");
+                    statusCard.BorderBrush = Brush.Parse("#059669");
+                    statusDetail.Text = $"Package: {asset} ({(gb >= 1.0 ? $"{gb:F2} GB" : $"{size / (1024.0 * 1024.0):F0} MB")} full package). Click Install below to download, patch, bake motions, and build plugins automatically.";
+                    updateNowBtn.Content = $"Install {latest} & Patch";
+                    updateNowBtn.IsEnabled = true;
+                }
+                else if (newer)
                 {
                     double mb = size / (1024.0 * 1024.0);
                     statusTitle.Text = $"Update available: {inst} → {latest}";
@@ -575,7 +643,8 @@ public sealed partial class MainWindow
                     updateNowBtn.Content = "Update & Patch HDR";
                     updateNowBtn.IsEnabled = false;
                 }
-                repatchBtn.IsEnabled = true;
+                localZipBtn.IsEnabled = true;
+                repatchBtn.IsEnabled = isInstalled;
                 recheckBtn.IsEnabled = true;
             }
             catch (Exception ex)
@@ -583,28 +652,36 @@ public sealed partial class MainWindow
                 statusTitle.Text = "HDR release check failed";
                 statusTitle.Foreground = Brush.Parse("#FCA5A5");
                 statusDetail.Text = ex.Message;
-                repatchBtn.IsEnabled = true;
+                localZipBtn.IsEnabled = true;
+                repatchBtn.IsEnabled = isInstalled;
                 recheckBtn.IsEnabled = true;
             }
         }
 
-        async Task RunUpdate(bool forceRepatch)
+        async Task RunUpdate(bool forceRepatch, string? localPackage = null)
         {
             if (running) return;
             running = true;
             updateNowBtn.IsEnabled = false;
+            localZipBtn.IsEnabled = false;
             repatchBtn.IsEnabled = false;
             recheckBtn.IsEnabled = false;
             closeBtn.IsEnabled = false;
             logBox.Text = "";
             SetProgress(0);
-            statusTitle.Text = forceRepatch && !updateAvailable ? "Re-applying HDR patches & rebuilding…" : "Updating & patching HDR…";
+            statusTitle.Text = !string.IsNullOrEmpty(localPackage)
+                ? "Installing & patching HDR from local ZIP…"
+                : (!isInstalled
+                    ? "Downloading, installing & patching HDR…"
+                    : (forceRepatch && !updateAvailable ? "Re-applying HDR patches & rebuilding…" : "Updating & patching HDR…"));
             statusTitle.Foreground = Brush.Parse("#FDE68A");
             statusCard.BorderBrush = Brush.Parse("#B45309");
             try
             {
-                var args = forceRepatch ? new[] { "hdr-patch-update", "--force" } : new[] { "hdr-patch-update" };
-                string output = await Python("os_mods.py", args, line =>
+                var argList = new List<string> { "hdr-patch-update" };
+                if (forceRepatch) argList.Add("--force");
+                if (!string.IsNullOrEmpty(localPackage)) { argList.Add("--package"); argList.Add(localPackage); }
+                string output = await Python("os_mods.py", argList.ToArray(), line =>
                 {
                     if (line.StartsWith("LOG percent ") && int.TryParse(line[12..].Trim(), out int p))
                         SetProgress(p);
@@ -622,20 +699,29 @@ public sealed partial class MainWindow
                     string err = r.TryGetProperty("error", out var eEl) ? (eEl.GetString() ?? resLine) : resLine;
                     throw new InvalidOperationException(err);
                 }
-                string newVer = r.TryGetProperty("new_version", out var nv) ? (nv.GetString() ?? installedVersion) : installedVersion;
+                string newVer = r.TryGetProperty("new_version", out var nv) ? (nv.GetString() ?? currentVer) : currentVer;
+                bool fresh = r.TryGetProperty("installed_fresh", out var fr) && fr.GetBoolean();
                 int newConflicts = r.TryGetProperty("new_conflicts", out var nc) ? nc.GetInt32() : 0;
                 bool rebuilt = r.TryGetProperty("rebuilt", out var rb) && rb.GetBoolean();
+                isInstalled = true;
+                currentVer = newVer;
+                window.Title = "Update & Patch HDR";
+                headerTitle.Text = "UPDATE & PATCH HDR PRERELEASE";
                 SetProgress(100);
-                statusTitle.Text = $"HDR {newVer} updated & patched successfully!";
+                statusTitle.Text = fresh
+                    ? $"HDR {newVer} installed & patched successfully!"
+                    : $"HDR {newVer} updated & patched successfully!";
                 statusTitle.Foreground = Brush.Parse("#6EE7B7");
                 statusCard.BorderBrush = Brush.Parse("#059669");
                 statusDetail.Text = $"Patches applied • {newConflicts} new conflict(s) auto-resolved • OpenSmash {(rebuilt ? "rebuilt & linked" : "binary up to date")}.";
                 updateAvailable = false;
+                updateNowBtn.Content = "Update & Patch HDR";
                 await RefreshMods();
+                Surface.InvalidateVisual();
             }
             catch (Exception ex)
             {
-                statusTitle.Text = "HDR update/patch failed";
+                statusTitle.Text = isInstalled ? "HDR update/patch failed" : "HDR install failed";
                 statusTitle.Foreground = Brush.Parse("#FCA5A5");
                 statusCard.BorderBrush = Brush.Parse("#DC2626");
                 statusDetail.Text = ex.Message;
@@ -645,13 +731,25 @@ public sealed partial class MainWindow
             {
                 running = false;
                 closeBtn.IsEnabled = true;
-                repatchBtn.IsEnabled = true;
+                localZipBtn.IsEnabled = true;
+                repatchBtn.IsEnabled = isInstalled;
                 recheckBtn.IsEnabled = true;
                 updateNowBtn.IsEnabled = updateAvailable;
             }
         }
 
         updateNowBtn.Click += async (_, _) => await RunUpdate(forceRepatch: false);
+        localZipBtn.Click += async (_, _) =>
+        {
+            var picked = await window.StorageProvider.OpenFilePickerAsync(new FilePickerOpenOptions
+            {
+                Title = "Select HDR switch-package.zip",
+                AllowMultiple = false,
+                FileTypeFilter = [new FilePickerFileType("ZIP Archives") { Patterns = ["*.zip"] }],
+            });
+            if (picked.FirstOrDefault()?.TryGetLocalPath() is string zipPath && !string.IsNullOrEmpty(zipPath))
+                await RunUpdate(forceRepatch: true, localPackage: zipPath);
+        };
         repatchBtn.Click += async (_, _) => await RunUpdate(forceRepatch: true);
         recheckBtn.Click += async (_, _) => await RunCheck();
         closeBtn.Click += (_, _) => { if (!running) window.Close(); };
