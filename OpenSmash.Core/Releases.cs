@@ -44,7 +44,7 @@ namespace OpenSmash.Core
     {
         public const string ManifestName = "opensmash-release.json";
         /// <summary>the repository of the releases (OPENSMASH_REPO: a fork's, for tests)</summary>
-        public static string Repo => Env("OPENSMASH_REPO") ?? "OpenSmash-Ultimate/OpenSmash-Ultimate";
+        public static string Repo => Env("OPENSMASH_REPO") ?? "omdumrotat/OpenSmash-Ultimate";
         public static readonly string[] Channels = { "stable", "testing" };
 
         static string Env(string n) { string v = Environment.GetEnvironmentVariable(n); return string.IsNullOrWhiteSpace(v) ? null : v.Trim(); }

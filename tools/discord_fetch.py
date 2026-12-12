@@ -49,7 +49,7 @@ def ensure(build=os.path.join(ROOT, "build"), get=runtime_fetch.download, log=pr
     if os.environ.get("SSBU_DISCORD") == "0":
         return False
     files = files or (FILES if os.name == "nt" else ID_ONLY)
-    url = runtime_fetch.URL
+    url = runtime_fetch.UPSTREAM_URL
     try:
         want = runtime_fetch.sums(get(url.format(tag=DISCORD_TAG, name="SHA256SUMS")).decode("utf-8", "replace"))
         if all(n in want for n in files) and current(build, want, files):

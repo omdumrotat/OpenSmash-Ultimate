@@ -189,7 +189,7 @@ def fetch_prebuilt(dll, get=None, log=print):
     except OSError:
         pass
     tag = prebuilt_tag()
-    url = runtime_fetch.URL
+    url = runtime_fetch.UPSTREAM_URL
     want = runtime_fetch.sums(get(url.format(tag=tag, name="SHA256SUMS")).decode("utf-8", "replace"))
     if DLL_NAME not in want:
         raise runtime_fetch.Error(f"the release {tag} has no {DLL_NAME}")

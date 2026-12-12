@@ -41,7 +41,7 @@ namespace OpenSmash.Launcher
         static readonly HttpClient _httpClient = new HttpClient { Timeout = TimeSpan.FromSeconds(15) };
         static LauncherForm() { _httpClient.DefaultRequestHeaders.Add("User-Agent", "OpenSmash-Launcher/1.0"); }
 
-        const string UpdateRepo = "OpenSmash-Ultimate/OpenSmash-Ultimate";
+        const string UpdateRepo = "omdumrotat/OpenSmash-Ultimate";
         const string UpdateApi = "https://api.github.com/repos/" + UpdateRepo;
 
         // ---------------------------------------------------------------------------
