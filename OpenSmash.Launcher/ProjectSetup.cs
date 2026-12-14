@@ -22,7 +22,7 @@ namespace OpenSmash.Launcher
     // ============================================================================
     static class ProjectSetup
     {
-        public const string Repo = "OpenSmash-Ultimate/OpenSmash-Ultimate";
+        public const string Repo = "omdumrotat/OpenSmash-Ultimate";
         public const string MainZipUrl = "https://codeload.github.com/" + Repo + "/zip/refs/heads/main";
 
         // The ZIP a new folder is made from: the latest release's (what Update follows on the release channel), or

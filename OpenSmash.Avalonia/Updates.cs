@@ -8,7 +8,7 @@ public sealed partial class MainWindow
     bool _updateBusy;
     string _updateStatus="";
     string? _releaseCommit;   // (v0.5.7: the release's commit the last check found, for the update step: OPENSMASH_UPDATE_COMMIT)
-    const string UpdateApi="https://api.github.com/repos/OpenSmash-Ultimate/OpenSmash-Ultimate";
+    const string UpdateApi="https://api.github.com/repos/omdumrotat/OpenSmash-Ultimate";
     async Task<JsonDocument> GitHub(string path)
     {
         using var request=new HttpRequestMessage(HttpMethod.Get,UpdateApi+path);
@@ -88,7 +88,7 @@ public sealed partial class MainWindow
         // with (Discord "Can't update", 2026-11-18): github.com's releases/latest page, whose redirect names the tag; else unknown.
         try
         {
-            using var request=new HttpRequestMessage(HttpMethod.Head,"https://github.com/OpenSmash-Ultimate/OpenSmash-Ultimate/releases/latest");
+            using var request=new HttpRequestMessage(HttpMethod.Head,"https://github.com/omdumrotat/OpenSmash-Ultimate/releases/latest");
             request.Headers.UserAgent.ParseAdd("OpenSmash-Launcher/1.0");
             using var response=await Http.SendAsync(request);
             string path=response.IsSuccessStatusCode?response.RequestMessage?.RequestUri?.AbsolutePath??"":"";

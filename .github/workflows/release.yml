@@ -82,7 +82,8 @@ jobs:
           if ! python3 -I tools/release/fighter_icons.py fetch dist/opensmash-fighter-icons.zip; then
             echo "::warning::SSBU Arena's icon pack could not be read: the previous release's icons instead"
             mkdir -p "$RUNNER_TEMP/previous"
-            gh release download --repo "$GITHUB_REPOSITORY" --pattern opensmash-fighter-icons.zip --dir "$RUNNER_TEMP/previous"
+            gh release download --repo "$GITHUB_REPOSITORY" --pattern opensmash-fighter-icons.zip --dir "$RUNNER_TEMP/previous" || \
+              gh release download --repo OpenSmash-Ultimate/OpenSmash-Ultimate --pattern opensmash-fighter-icons.zip --dir "$RUNNER_TEMP/previous"
             python3 -I tools/release/fighter_icons.py repack "$RUNNER_TEMP/previous/opensmash-fighter-icons.zip" dist/opensmash-fighter-icons.zip
           fi
       - uses: actions/upload-artifact@v4
@@ -92,7 +93,7 @@ jobs:
           path: dist/opensmash-fighter-icons.zip
 
   launcher:
-    needs: check
+    needs: [check, icons]
     runs-on: windows-2025
     timeout-minutes: 25
     steps:
@@ -114,13 +115,25 @@ jobs:
         run: python tools/release/make_release.py service OpenSmash.Core/account_service.json
       - name: OpenSmash.Core checks
         run: dotnet run --project tests/core -c Release
-      - name: Build OpenSmash.exe
+      - uses: actions/download-artifact@v4
+        if: (vars.OPENSMASH_RELEASE_ICONS || 'on') != '0'
+        with:
+          name: release-icons
+          path: ${{ runner.temp }}/icons
+      - name: Pin release source in BootstrapSource.json
+        run: |
+          python -c "import json, os, subprocess; rev = subprocess.check_output(['git', 'rev-parse', 'HEAD'], text=True).strip(); repo = os.environ['GITHUB_REPOSITORY']; open('OpenSmash.Avalonia/BootstrapSource.json', 'w', encoding='utf-8').write(json.dumps({'Repository': repo, 'Revision': rev, 'ArchiveUrl': f'https://codeload.github.com/{repo}/zip/{rev}', 'Sha256': ''}, indent=2) + '\n')"
+      - name: Build OpenSmash.exe (Avalonia)
         shell: pwsh
         run: |
-          dotnet publish OpenSmash.Launcher/OpenSmash.Launcher.csproj -c Release -o publish -p:Version=${{ needs.check.outputs.version }}
-          if ($LASTEXITCODE -ne 0) { throw "dotnet publish failed" }
+          $iconsArgs = @()
+          $iconsZip = Join-Path $env:RUNNER_TEMP "icons\opensmash-fighter-icons.zip"
+          if (Test-Path -LiteralPath $iconsZip) { $iconsArgs = @("--icons", $iconsZip) }
+          $outRoot = Join-Path $env:RUNNER_TEMP "avalonia"
+          python tools/publish_avalonia.py --rid win-x64 --version ${{ needs.check.outputs.version }} --output-root $outRoot @iconsArgs
+          if ($LASTEXITCODE -ne 0) { throw "publish_avalonia failed" }
           New-Item -ItemType Directory -Force dist | Out-Null
-          Copy-Item publish/OpenSmash.exe dist/OpenSmash.exe
+          Copy-Item (Join-Path $outRoot "win-x64\OpenSmash.Avalonia.exe") dist/OpenSmash.exe
       - uses: actions/upload-artifact@v4
         with:
           name: release-launcher
@@ -165,6 +178,9 @@ jobs:
         with:
           name: release-icons
           path: ${{ runner.temp }}/icons
+      - name: Pin release source in BootstrapSource.json
+        run: |
+          python3 -c 'import json, os, subprocess; rev = subprocess.check_output(["git", "rev-parse", "HEAD"], text=True).strip(); repo = os.environ["GITHUB_REPOSITORY"]; open("OpenSmash.Avalonia/BootstrapSource.json", "w", encoding="utf-8").write(json.dumps({"Repository": repo, "Revision": rev, "ArchiveUrl": f"https://codeload.github.com/{repo}/zip/{rev}", "Sha256": ""}, indent=2) + "\n")'
       - name: Build the launcher (${{ matrix.rid }})
         run: |
           icons=(); [ -f "$RUNNER_TEMP/icons/opensmash-fighter-icons.zip" ] && icons=(--icons "$RUNNER_TEMP/icons/opensmash-fighter-icons.zip")

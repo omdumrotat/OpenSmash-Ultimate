@@ -62,7 +62,7 @@ def means_public_lobby(host):
     (gone: the North American one, the one European one before the regions)."""
     h = (host or "").strip().lower()
     return bool(h) and (h.startswith(OLDER_LOBBIES) or bool(server_region.of_lobby(h)))
-REPO_API = "https://api.github.com/repos/OpenSmash-Ultimate/OpenSmash-Ultimate"
+REPO_API = "https://api.github.com/repos/omdumrotat/OpenSmash-Ultimate"
 
 
 class Error(Exception):

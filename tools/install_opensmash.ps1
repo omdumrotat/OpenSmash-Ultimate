@@ -168,7 +168,7 @@ $ZstdCheck = 'import sys, importlib.util as u; sys.exit(0 if u.find_spec(''zstan
 # tomllib is Python 3.11's; on 3.10 the tomli package (paramconfig.py reads mods' config_param.toml with it)
 $TomlCheck = 'import sys, importlib.util as u; sys.exit(0 if sys.version_info >= (3, 11) or u.find_spec(''tomli'') else 1)'
 # where updates come from: this repository's branch
-$RepoOwner = 'OpenSmash-Ultimate'
+$RepoOwner = 'omdumrotat'
 $RepoName = 'OpenSmash-Ultimate'
 # How this installer updates a copy, as a number the launcher reads (LauncherForm.InstallerIsOutdated): one below its
 # MinInstallerRevision is replaced by the update's own before it runs. 1 (0.5.10): tests\ is left out of the update.
@@ -2309,7 +2309,7 @@ function Step-Launcher {
         try { & (Join-Path $Root 'tools\build_launcher.ps1'); if (Test-Path -LiteralPath $exe) { Write-Info 'launcher: OpenSmash.exe built'; return } }
         catch { Write-Warn "launcher: the build stopped ($($_.Exception.Message)); trying the release" }
     }
-    $base = 'https://github.com/OpenSmash-Ultimate/OpenSmash-Ultimate/releases/latest/download'
+    $base = 'https://github.com/omdumrotat/OpenSmash-Ultimate/releases/latest/download'
     try {
         $sum = ((Get-Text "$base/OpenSmash.exe.sha256") -split '\s+')[0].Trim().ToLower()
         if ($sum -notmatch '^[0-9a-f]{64}$') { throw 'no checksum published' }

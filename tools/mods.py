@@ -2300,6 +2300,27 @@ def prcxml_redirects(tree, on, log):
                     chara, start = fields.get(UI_CHARA_ID, (None, 0))[1], fields.get(COLOR_START, (None, 0))[1]
                     if chara and start:
                         found[chara] = start
+        # Also read CSK JSON databases (database/*.json and database.json) for color_start_index.
+        for root in find_roots(os.path.join(tree.mods, name)) or [os.path.join(tree.mods, name)]:
+            json_paths = []
+            db_dir = os.path.join(root, "database")
+            if os.path.isdir(db_dir):
+                json_paths.extend(os.path.join(db_dir, fn) for fn in sorted(os.listdir(db_dir)) if fn.lower().endswith(".json"))
+            top_db = os.path.join(root, "database.json")
+            if os.path.isfile(top_db):
+                json_paths.append(top_db)
+            for jp in json_paths:
+                try:
+                    with open(jp, encoding="utf-8") as jf:
+                        jdata = json.load(jf)
+                except (OSError, ValueError):
+                    continue
+                for entry in jdata.get("character_database_entries") or []:
+                    cid = entry.get("ui_chara_id")
+                    start = (entry.get("extra_index_maps") or {}).get("color_start_index") or 0
+                    if cid and isinstance(start, int) and start > 0:
+                        chara = int(cid, 16) if isinstance(cid, str) and cid.startswith("0x") else prc.hash40(cid)
+                        found[chara] = start
     path = os.path.join(tree.root, "dump", "skyline", "prcxml_redirects.txt")
     os.makedirs(os.path.dirname(path), exist_ok=True)
     with open(path, "w", encoding="utf-8", newline="\n") as f:
@@ -2358,7 +2379,7 @@ def select_screen_count(tree, on):
     own arrangement): the entries Skyline plugins add (dump/skyline/csk.json; before the game's first
     start with them, one a plugin) and OpenSmash's own new fighters (config.json's new-fighters)."""
     new, arranged = new_characters(tree, on)
-    entries = [e for e in csk.load(tree.root) if e.get("kind") == "ui_chara_db"]
+    entries = [e for e in csk.load(tree.root, enabled_mods=set(on)) if e.get("kind") == "ui_chara_db"]
     return (len(entries) if entries else len(new)) + len(mod_config(tree, on)["new-fighters"]), arranged
 
 

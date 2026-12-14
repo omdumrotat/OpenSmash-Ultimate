@@ -459,6 +459,11 @@ public sealed partial class ClassicSurface
                 "CHECK", ArtworkTheme.Text, ArtworkTheme.Bg, "CONFLICTS & UPDATES", "Files two mods both change, and newer versions on GameBanana.");
             PaintCard(g, "act:share", x + 3 * (cardW + gap), cardY, cardW, cardH, 3, _keys && _sel == 3,
                 "SHARE", ArtworkTheme.Text, ArtworkTheme.Bg, "MOD LIST", "Save your mods as a list, or install a friend's list.");
+            bool hdrHere = Project != null && (File.Exists(Project.PathIn("dump", "hdr", "installed.json")) || Directory.Exists(Project.PathIn("mods", "hdr")));
+            PaintCard(g, "act:hdr", x + 4 * (cardW + gap), cardY, cardW, cardH, 4, _keys && _sel == 4,
+                "HDR", hdrHere ? ArtworkTheme.Text : ArtworkTheme.Accent, hdrHere ? ArtworkTheme.Bg : Color.White,
+                hdrHere ? "UPDATE HDR" : "INSTALL HDR",
+                hdrHere ? "Check HDR prereleases, re-apply patches, and rebuild." : "Download, patch, and build HewDraw Remix automatically.");
 
             // List. _modScroll is a pixel offset in unscaled units; rows grow when they carry a description.
             float top = ModListTop;
