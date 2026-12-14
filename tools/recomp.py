@@ -620,8 +620,14 @@ def write_if_changed(path, text):
 
 
 def _init(image_path, entries, base, forward, setjmp=None, pads=None, exact_callees=None, exact_callers=None,
-          hookable=None, patches=None, inline=None):
+          hookable=None, patches=None, inline=None, regcache=None, dynamic_jumps=None, flags_xfer=None):
     import lift
+    if regcache is not None:
+        os.environ["SSBU_REGCACHE"] = "1" if regcache else "0"
+    if dynamic_jumps is not None:
+        os.environ["SSBU_DYNAMIC_JUMPS"] = "1" if dynamic_jumps else "0"
+    if flags_xfer is not None:
+        os.environ["SSBU_FLAGS_XFER"] = "1" if flags_xfer else "0"
     lift.REGCACHE = os.environ.get("SSBU_REGCACHE", "1") != "0"
     lift.DYNAMIC_JUMPS = os.environ.get("SSBU_DYNAMIC_JUMPS") == "1"
     f = open(image_path, "rb")
@@ -1264,8 +1270,10 @@ def _build(mod, found, funcs, path, outdir, jobs, per_file, imports):
     # (the inline hook points this C is written with: tools/skyline.py stale_hooks reads them here rather than in
     # every generated file, which may be gone - tools/trim.py)
     write_if_changed(os.path.join(outdir, "inline_hooks.txt"), "".join(f"{o:x}\n" for o in sorted(inline)))
+    import lift
     with Pool(jobs, _init, (image_file(mod), set(found), base, forward, setjmp, pads, exact_callees, exact_callers,
-                            slots, patches, inline)) as pool:
+                            slots, patches, inline, lift.REGCACHE, lift.DYNAMIC_JUMPS,
+                            os.environ.get("SSBU_FLAGS_XFER") == "1")) as pool:
         tasks = [(i, c, outdir) for i, c in enumerate(chunks)]
         done, total, started, last = 0, max(1, len(tasks)), time.time(), 0.0
         for fname, ext, insns, biggest, b, unres, probs in pool.imap_unordered(_emit, tasks):

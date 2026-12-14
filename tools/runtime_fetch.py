@@ -24,8 +24,10 @@ import zipfile
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))   # (msvc_deps, glslang_lib: also under python -P)
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-REPO = "OpenSmash-Ultimate/OpenSmash-Ultimate"
+REPO = "omdumrotat/OpenSmash-Ultimate"
+UPSTREAM_REPO = "OpenSmash-Ultimate/OpenSmash-Ultimate"
 URL = "https://github.com/" + REPO + "/releases/download/{tag}/{name}"
+UPSTREAM_URL = "https://github.com/" + UPSTREAM_REPO + "/releases/download/{tag}/{name}"
 FILES = ("ssbu.exe", "SDL3.dll", "isa.txt", "commit.txt")
 
 

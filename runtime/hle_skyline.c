@@ -161,6 +161,14 @@ static void note_inline_point(u64 at);
 static u64 cave_site(u64 at);
 
 static void add_inline_hook(u64 at, u64 callback, InlineNative *native, u64 arg) {
+    u32 n = __atomic_load_n(&inline_n, __ATOMIC_ACQUIRE);
+    for (u32 i = 0; i < n; i++) {
+        if (inline_hooks[i].at == at && inline_hooks[i].callback == callback &&
+            inline_hooks[i].native == native && inline_hooks[i].arg == arg) {
+            note_inline_point(at);
+            return;
+        }
+    }
     if (inline_n < sizeof inline_hooks / sizeof *inline_hooks) {
         inline_hooks[inline_n].at = at; inline_hooks[inline_n].callback = callback;
         inline_hooks[inline_n].native = native; inline_hooks[inline_n].arg = arg;

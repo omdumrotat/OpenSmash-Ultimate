@@ -114,3 +114,8 @@ tests/core/obj/
 /tests/desktop/obj/
 /tests/desktop-native/bin/
 /tests/desktop-native/obj/
+/hdr_conflict_backup/
+/tools/linux/install.sh
+/tools/linux/play.sh
+/tools/mac/install.sh
+/tools/mac/play.sh

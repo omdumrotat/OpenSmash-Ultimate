@@ -51,7 +51,7 @@ class FetchTests(unittest.TestCase):
         rf.fetch('runtime-v1', self.build, get=get, run_check=lambda exe: (True, ''), log=lambda _l: None)
         self.assertEqual(self.exe(), b'new runtime')
         self.assertTrue(os.path.isfile(os.path.join(self.build, 'ssbu.exe.old')))
-        self.assertTrue(all(u.startswith('https://github.com/OpenSmash-Ultimate/OpenSmash-Ultimate/releases/download/runtime-v1/')
+        self.assertTrue(all(u.startswith('https://github.com/omdumrotat/OpenSmash-Ultimate/releases/download/runtime-v1/')
                             for u in asked))
 
     def test_wrong_hash_changes_nothing(self):
