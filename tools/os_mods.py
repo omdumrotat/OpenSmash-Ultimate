@@ -371,12 +371,52 @@ def main(argv):
             log(f"{', '.join(CODE_TITLE if n == CODE else n for n in argv[2:-1])}: {argv[-1]} (counts when the game starts)")
             return result(True)
         if cmd == "apply":
+            import hdr_queue
+            import launch_modes
             normalize_picks(tree)
+            st = tree.load()
+            active = {n for n in st["order"] if st["mods"].get(n, {}).get("enabled")}
+            hdr_on = all(st["mods"].get(m, {}).get("enabled") for m in mods.HDR_FOLDERS[:3])
+            launch_modes.sync_hdr_conflicts(tree.root, active, hdr_on, log)
+            if hdr_on:
+                hdr.quickplay(tree, log)
+                if hdr.quickplay_wanted(tree):
+                    hdr_queue.enter(tree.root, log)
+                else:
+                    hdr_queue.leave(tree.root, log)
+            else:
+                hdr_queue.leave(tree.root, log)
             mods.apply(tree, log)
             return result(True)
         if cmd == "vanilla":
+            import hdr_queue
+            hdr_queue.leave(tree.root, log)
             mods.play_vanilla(tree, log)
             return result(True)
+        if cmd == "hdr-online-list":
+            import launch_modes
+            print(json.dumps(launch_modes.list_online_options(tree)), flush=True)
+            return 0
+        if cmd == "hdr-online-save":
+            import launch_modes
+            if len(argv) < 3:
+                raise mods.Error("hdr-online-save <json-file>")
+            with open(argv[2], encoding="utf-8") as f:
+                payload = json.load(f)
+            saved = launch_modes.save_selection(
+                tree.root,
+                payload.get("mods", []),
+                payload.get("plugins", []),
+                visible_mods=payload.get("visible_mods"),
+                visible_plugins=payload.get("visible_plugins"),
+                client_cosmetics=payload.get("client_cosmetics"),
+            )
+            return result(True, **saved)
+        if cmd == "launch-prepare":
+            import launch_modes
+            mode = argv[2] if len(argv) > 2 else "hdr-offline"
+            info = launch_modes.prepare_launch(tree, mode, log)
+            return result(True, **info)
         if cmd == "hdr-install":
             if len(argv) < 3:
                 raise mods.Error("name HDR's switch-package: its zip, or the folder it was unpacked to")
@@ -392,11 +432,29 @@ def main(argv):
                     log(f"percent {pct}")
             st = hdr.download(tree, progress, log)
             return result(True, version=st["installed"])
-        if cmd == "hdr-check":   # (the launcher: the pinned HDR to offer, tools/hdr_pin.json)
+        if cmd == "hdr-check":   # (the launcher: Install & Update HDR dialog / pinned + prerelease check)
+            import hdr_updater
             try:
-                return result(True, **hdr.check(tree))
+                return result(True, **hdr_updater.check_hdr(tree))
             except hdr.Error as e:   # (offline, say: nothing to offer, the game starts)
-                return result(True, newer=False, reason=str(e))
+                return result(True, installed=hdr.installed(tree) or "", installed_flag=bool(hdr.installed(tree)), newer=False, reason=str(e))
+        if cmd == "hdr-patch-update":
+            import hdr_updater
+            args_rest = argv[2:]
+            force = "--force" in args_rest
+            no_rebuild = "--no-rebuild" in args_rest
+            package = None
+            if "--package" in args_rest:
+                idx = args_rest.index("--package")
+                if idx + 1 >= len(args_rest):
+                    raise mods.Error("--package requires a zip or folder path")
+                package = args_rest[idx + 1]
+            def prog(p):
+                log(f"percent {int(p)}")
+            info = hdr_updater.update_and_patch(
+                tree, force_repatch=force, rebuild=not no_rebuild, package=package, progress=prog, log=log
+            )
+            return result(True, **info)
         if cmd == "hdr-update":
             last = [-1]
 

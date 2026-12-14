@@ -409,6 +409,11 @@ def _finish(tree, journal, log=print):
         shutil.rmtree(journal["stage"], ignore_errors=True)
     keep = os.path.join(folder(tree), "plugins")
     newer_standard(tree, keep, log)
+    try:
+        import hdr_updater
+        hdr_updater.patch_sret_overflow(os.path.join(tree.mods, "hdr", "plugin.nro"), log=log)
+    except Exception:
+        pass
     with open(os.path.join(folder(tree), "installed.json"), "w", encoding="utf-8") as f:
         json.dump(journal["record"], f, indent=1)
     quickplay(tree, log)
@@ -923,6 +928,11 @@ def apply_delta(tree, package, tag, log=print, progress=None, deleted=()):
     newer_standard(tree, incoming, log)
     shutil.rmtree(incoming, ignore_errors=True)
     stage_plugins(tree)
+    try:
+        import hdr_updater
+        hdr_updater.patch_sret_overflow(os.path.join(tree.mods, "hdr", "plugin.nro"), log=log)
+    except Exception:
+        pass
     version = tag
     try:
         with open(os.path.join(tree.mods, "hdr", "ui", "hdr_version.txt"), encoding="utf-8-sig") as f:

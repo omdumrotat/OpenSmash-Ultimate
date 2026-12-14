@@ -66,7 +66,7 @@ namespace OpenSmash.Core
         {
             ("opensmashultimate.com", ""), (".opensmashultimate.com", ""),
             ("ssbuarena.com", ""), (".ssbuarena.com", ""),
-            ("github.com", "/OpenSmash-Ultimate/"), ("github.com", "/SSBUArena/"),
+            ("github.com", "/omdumrotat/"), ("github.com", "/OpenSmash-Ultimate/"), ("github.com", "/SSBUArena/"),
             ("denkishi.github.io", "/opensmash-site/"),
             ("discord.gg", "/pkgyYGf3YB"),
         };

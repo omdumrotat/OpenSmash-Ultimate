@@ -174,6 +174,7 @@ public sealed partial class MainWindow : Window
                 case "act:browse":Surface.Navigate("mods_browser");Surface.EnsureMarketplace();break;
                 case "act:check":await CheckMods();break;
                 case "act:share":Surface.ShowSharePrompt();break;
+                case "act:hdr":await OpenHdrManager();break;
                 case "mods:export":await ShareModList(true);break;
                 case "mods:import":await ShareModList(false);break;
                 case "mods:update":foreach(var update in Surface.ModUpdates)await ModCommand("install",[update.gb,update.file]);break;
@@ -261,11 +262,25 @@ public sealed partial class MainWindow : Window
         finally{_playPreflight=false;}
         if(_closed)return;
         if(await CheckStaleGame(p))return;   // (v0.5.5: a game not rebuilt after an update said first; Play again starts it as it is)
+        string? modLaunchProfile=null;
+        if(Surface.LaunchMode!="vanilla")
+        {
+            modLaunchProfile=await ChooseModdedLaunchMode(p);
+            if(modLaunchProfile==null)return;
+        }
         Surface.GameRunning=true;Surface.StartingGame=true;Surface.InvalidateVisual();
         try
         {
             await Task.Delay(150); // Give the starting state its first frame before preparing mods.
-            if(Directory.Exists(p.PathIn("mods"))&&File.Exists(p.PathIn("mods","mods.json")))await ModCommand(Surface.LaunchMode=="vanilla"?"vanilla":"apply",refresh:false);
+            if(Surface.LaunchMode!="vanilla"&&modLaunchProfile is "no-hdr" or "hdr-offline" or "hdr-online")
+            {
+                await ModCommand("launch-prepare",new[]{modLaunchProfile},refresh:false);
+            }
+            else if((Directory.Exists(p.PathIn("mods"))&&File.Exists(p.PathIn("mods","mods.json")))||(Surface.LaunchMode=="vanilla"&&HdrQueue.Set(p.Root)))
+            {
+                if(Surface.LaunchMode=="vanilla")await ModCommand("vanilla",refresh:false);
+                else await ModCommand("apply",refresh:false);
+            }
             Directory.CreateDirectory(p.PathIn("build"));
             await EnsureOnlineFiles();   // #394: OnlineFiles.cs
             string log=p.PathIn("build","opensmash-play.log");
@@ -331,7 +346,7 @@ public sealed partial class MainWindow : Window
     {
         if(Surface.ModsRunning)throw new InvalidOperationException("Close the mod manager before changing mods here.");
         if(Surface.OperationRunning)throw new InvalidOperationException("Wait for the current mod operation to finish.");
-        Surface.SetOperationLabel(command switch {"fetch"=>"DOWNLOADING PLUGINS","install"=>"INSTALLING MODS","remove"=>"REMOVING MODS","build"=>"UPDATING PLUGINS","refresh"=>"REFRESHING PLUGINS","apply"=>"PREPARING MODS","vanilla"=>"PREPARING VANILLA",_=>"UPDATING MODS"});
+        Surface.SetOperationLabel(command switch {"fetch"=>"DOWNLOADING PLUGINS","install"=>"INSTALLING MODS","remove"=>"REMOVING MODS","build"=>"UPDATING PLUGINS","refresh"=>"REFRESHING PLUGINS","apply"=>"PREPARING MODS","launch-prepare"=>"PREPARING LAUNCH","hdr-patch-update"=>"UPDATING HDR","vanilla"=>"PREPARING VANILLA",_=>"UPDATING MODS"});
         _modMutationVersion++;
         Surface.OperationRunning=true;Surface.InvalidateVisual();
         bool pluginJob=command is "enable" or "disable" or "refresh" or "build";

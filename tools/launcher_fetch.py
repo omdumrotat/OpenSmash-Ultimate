@@ -32,7 +32,7 @@ import urllib.request
 import uuid
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-REPO = "OpenSmash-Ultimate/OpenSmash-Ultimate"
+REPO = "omdumrotat/OpenSmash-Ultimate"
 LATEST = "https://github.com/" + REPO + "/releases/latest/download/opensmash-release.json"
 ASSET = "https://github.com/" + REPO + "/releases/download/v{version}/{name}"
 PROGRAM = "OpenSmash-Launcher"

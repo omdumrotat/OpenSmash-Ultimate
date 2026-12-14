@@ -35,7 +35,7 @@ public sealed partial class ClassicSurface
     bool _modsChecked;
     int _modScroll,_modMaxScroll;
     float _modTrackTop,_modTrackH,_modThumbH;
-    int ModActionCount=>4;
+    int ModActionCount=>5;
     float ModListTop=>368*_s;
     float ModListView=>Math.Max(68,(ClientSize.Height-118*_s-ModListTop)/_s);
     System.Drawing.Size ClientSize=>new((int)Math.Round(Bounds.Width*_pixelScale),(int)Math.Round(Bounds.Height*_pixelScale));
