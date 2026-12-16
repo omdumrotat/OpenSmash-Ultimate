@@ -486,8 +486,22 @@ void rt_thread_signal_stack(void) {
     if (ss.ss_sp != MAP_FAILED) sigaltstack(&ss, NULL);
 }
 
+#ifndef __APPLE__
+static __thread void *thread_stack_top;
+#endif
+
 static void *thread_start(void *arg) {
     Obj *o = arg;
+#ifndef __APPLE__
+    /* Highest safe address on this thread's C stack: strictly below glibc's start_thread frame,
+     * struct pthread (TCB at fs_base), static TLS (PT_TLS), and the kernel rseq area. On glibc
+     * x86-64, pthread_attr_getstack() returns [base, base + size) which includes all of those at
+     * the top of the mapping, so rollback stack save/load copying up to base + size overwrites
+     * live pthread/TLS/rseq state (and switched-away home fiber restores crash woken waiters in
+     * pthread_cond_wait). */
+    volatile uintptr_t stack_anchor = 0;
+    thread_stack_top = (void *)((uintptr_t)&stack_anchor & ~(uintptr_t)15);
+#endif
     o->tid = self_tid();
     rt_thread_signal_stack();
     DWORD code = o->fn(o->param);
@@ -1742,7 +1756,10 @@ void *NtCurrentTeb(void) {
             pthread_attr_destroy(&attr);
         }
         if (base) {
-            thread_base = (void *)((uintptr_t)base + size);
+            uintptr_t top = (uintptr_t)base + size;
+            if (thread_stack_top && (uintptr_t)thread_stack_top >= (uintptr_t)base && (uintptr_t)thread_stack_top < top)
+                top = (uintptr_t)thread_stack_top;
+            thread_base = (void *)top;
             thread_limit = base;
         }
 #endif

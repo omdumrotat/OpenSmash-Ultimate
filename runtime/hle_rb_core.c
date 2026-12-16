@@ -178,9 +178,9 @@ __attribute__((constructor)) static void rb_init(void) {
     {   extern int kernel_rb_online; const char *e = getenv("SSBU_RB");
         if (!(e && *e) && net_rollback_default()) kernel_rb_online = rb_by_default = 1; }
     rb_on = kernel_rb_switch();
-#ifdef __linux__   /* (0.6.1: Linux's game asked for rollback online but has it off - kernel.c's kernel_rb_auto_allowed) */
+#ifdef __linux__   /* (Linux: rollback off only when SSBU_RB_LINUX=0 disables kernel_rb_auto_allowed) */
     if (!rb_on && rb_by_default)
-        fprintf(stderr, "[rb] rollback netplay off on Linux for now (0.6.1): the game's own netcode (SSBU_RB_LINUX=1 to test it)\n");
+        fprintf(stderr, "[rb] rollback netplay off on Linux (SSBU_RB_LINUX=0): the game's own netcode\n");
 #endif
     if (!rb_on) return;   /* (off: no hook, no line; the wraps only call the game's functions) */
     rb_log = log && *log && *log != '0';

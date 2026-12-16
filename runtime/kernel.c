@@ -614,16 +614,16 @@ int kernel_rb_wanted;   /* (hle_rb_core.c, before its first kernel_rb_switch: di
  * leave it off. Offline nothing changes: no write watch, no savestates) */
 int kernel_rb_online;
 /* Whether this system's game may turn rollback netplay on by itself (the Online setting, --online's default, run-ahead):
- * Windows yes; Linux only with SSBU_RB_LINUX=1 (0.6.1), as up to 0.5.9. 0.6.0 turned it on there with the Online setting
- * (PR #737), and the first rollback of a Linux player's first online fight crashed - a guest thread in thread_on_scratch's
- * wait, hle_rb_state.c (CRASH_060_START_1412.md). SSBU_RB=1 turns it on anywhere, as before. The settings menu's Online >
- * Rollback netcode says so (gpu_menu.c). macOS: no (its program has the rollback stand-ins). */
+ * Windows yes; Linux yes unless SSBU_RB_LINUX=0 (fixed after 0.6.2: runtime/linux/win32.c NtCurrentTeb() now clamps
+ * StackBase below glibc's start_thread / struct pthread / PT_TLS / rseq so rollback stack and home-fiber restores never
+ * overwrite live thread state). SSBU_RB=1 turns it on anywhere, as before. The settings menu's Online > Rollback netcode
+ * says so (gpu_menu.c). macOS: no (its program has the rollback stand-ins). */
 int kernel_rb_auto_allowed(void) {
 #if defined(_WIN32)
     return 1;
 #elif defined(__linux__)
     const char *l = getenv("SSBU_RB_LINUX");
-    return l && *l && *l != '0';
+    return !(l && *l == '0');
 #else
     return 0;
 #endif

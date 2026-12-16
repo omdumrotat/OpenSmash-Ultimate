@@ -31,6 +31,15 @@ class LinuxRollbackOff(unittest.TestCase):
         self.assertIn("int kernel_rb_auto_allowed(void) { return 1; }", read("tools", "dev", "lobbymenutest.c"))
 
 
+
+    def test_linux_stack_base_clamped_and_enabled(self):
+        k = read("runtime", "kernel.c")
+        allowed = k[k.index("int kernel_rb_auto_allowed(void) {"):k.index("int kernel_rb_switch(void) {")]
+        self.assertIn("return !(l && *l == '0');", allowed, "Linux rollback defaults on unless SSBU_RB_LINUX=0")
+        w = read("runtime", "linux", "win32.c")
+        self.assertIn("thread_stack_top", w, "Linux NtCurrentTeb clamps StackBase below pthread/TLS/rseq")
+
+
 class NewerCompilers(unittest.TestCase):
     def test_types(self):
         self.assertIn("static LONG64 ph_n[4];", read("runtime", "hle_rb_state.c"), "InterlockedAdd64's own type")
