@@ -219,6 +219,7 @@ typedef struct Ctx {
     int uses_cc;
     int uses_gmem;                /* global memory loads (LDG) */
     int uses_smem;                /* compute: shared memory */
+    int skin2;                    /* Linux skinning specialization, see emit_skin2 */
     int uses_lmem;                /* local (per-thread) memory */
     u32 local[3], shared;         /* compute: workgroup size, shared memory bytes */
     u32 vs_outputs;               /* pixel: the paired vertex shader's outputs */
@@ -296,6 +297,7 @@ static const char *cbuf(Ctx *c, u32 bank, u32 offset) {
         while (k < c->info->sb_count && c->info->sb_offset[k] != o) k++;
         if (k == c->info->sb_count && k < 16) c->info->sb_offset[c->info->sb_count++] = o;
     }
+    if (c->skin2 && bank == 3 && offset == 20) return "2u";
     return c->texel_bufs ? tmp("cb%u[%uu]", bank, offset >> 2) : tmp("cb%u.Load(%uu)", bank, offset & ~3u);
 }
 
@@ -1700,7 +1702,89 @@ static void resolve_stacks(Ctx *c, const u8 *ssy_target, const u8 *pbk_target) {
     free(k.work);
 }
 
+/* Linux, program a47f7bbe6bb410d6 only. Both bottom-tested loops use the
+ * attribute count in cb3[20 bytes]. With two attributes, emit both iterations
+ * directly. This lets the driver keep the two float4 temporaries in registers
+ * instead of indexing a 256-word local array through a dispatch loop.
+ *
+ * A forward BRA skips the then block. An unconditional BRA immediately before
+ * its target skips the else block to the join. A nested branch may also go
+ * straight to this join. Validate the regions before writing any instructions. */
+static int skin_region(Ctx *c, const u32 *back, u32 start, u32 end, u32 join, int depth, int write) {
+    if (depth > 20) return 0;
+    for (u32 i = start; i < end;) {
+        u32 last = back[i];
+        if (last && last != end) {
+            if (last >= end) return 0;
+            for (int pass = 0; pass < (write ? 2 : 1); pass++)
+                if (!skin_region(c, back, i, last, last, depth + 1, write)) return 0;
+            i = last + 1;
+            continue;
+        }
+        const Insn *in = &c->ins[i];
+        if (in->op != OP_BRA) {
+            if (write) {
+                if (in->op == OP_EXIT) emit_flow(c, in, 0);
+                else emit_guarded(c, in);
+            }
+            i++;
+            continue;
+        }
+        u32 to = (u32)find(c, branch_target(in));
+        if (to == join) to = end;
+        if (to <= i || to > end || BITS(in->w, 16, 3) == PT) return 0;
+        u32 stop = to;
+        const Insn *tail = &c->ins[to - 1];
+        if (tail->op == OP_BRA && BITS(tail->w, 16, 4) == PT) {
+            stop = (u32)find(c, branch_target(tail));
+            if (stop <= to || stop > end) return 0;
+        }
+        if (write) {
+            line(c, "if (%s) {", PRED(c, BITS(in->w, 16, 3), !BITS(in->w, 19, 1)));
+            c->indent++;
+        }
+        if (!skin_region(c, back, i + 1, to - (stop != to), stop, depth + 1, write)) return 0;
+        if (stop != to) {
+            if (write) { c->indent--; line(c, "} else {"); c->indent++; }
+            if (!skin_region(c, back, to, stop, stop, depth + 1, write)) return 0;
+        }
+        if (write) { c->indent--; line(c, "}"); }
+        i = stop;
+    }
+    return 1;
+}
+
+static int emit_skin2(Ctx *c) {
+    u32 *back = calloc(c->n, sizeof *back);
+    if (!back) return 0;
+    int ok = 0, loops = 0;
+    for (u32 i = 0; i < c->n; i++) {
+        const Insn *in = &c->ins[i];
+        if (!is_branchy(in->op)) continue;
+        if (in->op != OP_BRA || BITS(in->w, 0, 5) != 15) goto done;
+        int t = find(c, branch_target(in));
+        if (t < 0 || (u32)t == i) goto done;
+        if ((u32)t < i) {
+            if (back[t] || BITS(in->w, 16, 3) == PT) goto done;
+            if (++loops > 2) goto done;
+            back[t] = i;
+        }
+    }
+    if (loops == 2 && skin_region(c, back, 0, c->n, c->n, 0, 0)) {
+        skin_region(c, back, 0, c->n, c->n, 0, 1);
+        emit_exit(c);
+        ok = 1;
+    }
+done:
+    free(back);
+    return ok;
+}
+
 static void emit_body(Ctx *c) {
+    if (c->skin2) {
+        if (emit_skin2(c)) return;
+        c->skin2 = 0;
+    }
     int branchy = 0, brx = 0;
     for (u32 i = 0; i < c->n; i++) { branchy |= is_branchy(c->ins[i].op); brx |= c->ins[i].op == OP_BRX; }
     c->dispatch = branchy;
@@ -2117,7 +2201,7 @@ static void hlsl_out(Ctx *c, Str *out) {
         u32 words = c->shared / 4 ? c->shared / 4 : 1;
         put(out, "#define SMEM_WORDS %uu\n", words);
         if (c->uses_smem) put(out, "groupshared uint smem_[%u];\n", words);
-        put(out, "#define LMEM_WORDS 256u\n");
+        put(out, "#define LMEM_WORDS %uu\n", c->skin2 ? 8u : 256u);
         put(out, "[numthreads(%u, %u, %u)]\nvoid main(uint3 tid_ : SV_GroupThreadID, uint3 cta_ : SV_GroupID) {\n",
             c->local[0] ? c->local[0] : 1, c->local[1] ? c->local[1] : 1, c->local[2] ? c->local[2] : 1);
         put_registers(c, out);
@@ -2524,7 +2608,7 @@ static char *glslang_casts(char *text) {
 
 /* ---- translation ----------------------------------------------------------------------------- */
 static char *translate(int lang, const u8 *program, u32 size, int stage, u32 vs_outputs, ShaderInfo *info, CbufReader *read, void *user,
-                       const u32 local[3], u32 shared, int alpha_test) {
+                       const u32 local[3], u32 shared, int alpha_test, int skin2) {
     init_table();
     memset(info, 0, sizeof *info);
     info->stage = stage;
@@ -2537,6 +2621,7 @@ static char *translate(int lang, const u8 *program, u32 size, int stage, u32 vs_
     if (local) { c->local[0] = local[0]; c->local[1] = local[1]; c->local[2] = local[2]; }
     c->shared = shared;
     c->alpha_test = alpha_test;
+    c->skin2 = skin2;
     c->read_cbuf = read;
     c->read_user = user;
     c->stage = stage;
@@ -2562,11 +2647,11 @@ static char *translate(int lang, const u8 *program, u32 size, int stage, u32 vs_
 
 char *shader_translate(int lang, const u8 *program, u32 size, int stage, u32 vs_outputs, const u32 local[3], u32 shared,
                        ShaderInfo *info, CbufReader *read, void *user) {
-    return translate(lang, program, size, stage, vs_outputs, info, read, user, stage == SHADER_COMPUTE ? local : NULL, shared, 0);
+    return translate(lang, program, size, stage, vs_outputs, info, read, user, stage == SHADER_COMPUTE ? local : NULL, shared, 0, 0);
 }
 
 char *shader_translate_alpha_tested(int lang, const u8 *program, u32 size, u32 vs_outputs, ShaderInfo *info, CbufReader *read, void *user) {
-    return translate(lang, program, size, SHADER_PIXEL, vs_outputs, info, read, user, NULL, 0, 1);
+    return translate(lang, program, size, SHADER_PIXEL, vs_outputs, info, read, user, NULL, 0, 1, 0);
 }
 
 char *shader_hlsl(const u8 *program, u32 size, int stage, u32 vs_outputs, ShaderInfo *info) {
@@ -2574,15 +2659,19 @@ char *shader_hlsl(const u8 *program, u32 size, int stage, u32 vs_outputs, Shader
 }
 
 char *shader_hlsl_ex(const u8 *program, u32 size, int stage, u32 vs_outputs, ShaderInfo *info, CbufReader *read, void *user) {
-    return translate(HLSL_DEFAULT, program, size, stage, vs_outputs, info, read, user, NULL, 0, 0);
+    return translate(HLSL_DEFAULT, program, size, stage, vs_outputs, info, read, user, NULL, 0, 0, 0);
 }
 
 char *shader_hlsl_alpha_tested(const u8 *program, u32 size, u32 vs_outputs, ShaderInfo *info, CbufReader *read, void *user) {
-    return translate(HLSL_DEFAULT, program, size, SHADER_PIXEL, vs_outputs, info, read, user, NULL, 0, 1);
+    return translate(HLSL_DEFAULT, program, size, SHADER_PIXEL, vs_outputs, info, read, user, NULL, 0, 1, 0);
+}
+
+char *shader_hlsl_skin2(const u8 *program, u32 size, const u32 local[3], ShaderInfo *info) {
+    return translate(SHADER_HLSL_VKD3D, program, size, SHADER_COMPUTE, 0, info, NULL, NULL, local, 0, 0, 1);
 }
 
 char *shader_hlsl_cs(const u8 *program, u32 size, const u32 local[3], u32 shared, ShaderInfo *info, CbufReader *read, void *user) {
-    return translate(HLSL_DEFAULT, program, size, SHADER_COMPUTE, 0, info, read, user, local, shared, 0);
+    return translate(HLSL_DEFAULT, program, size, SHADER_COMPUTE, 0, info, read, user, local, shared, 0, 0);
 }
 
 enum { SCAN_SIZE, SCAN_PIXELS, SCAN_STACKS };

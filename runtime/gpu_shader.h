@@ -64,6 +64,8 @@ char *shader_hlsl_alpha_tested(const u8 *program, u32 size, u32 vs_outputs, Shad
 
 /* A compute program (no header: pass it with 0x50 bytes of anything in front, so that its
  * addresses line up with those of the other stages), its workgroup size and shared memory. */
+/* Only for the two-attribute skinning dispatch identified in gpu_d3d11.c. */
+char *shader_hlsl_skin2(const u8 *program, u32 size, const u32 local[3], ShaderInfo *info);
 char *shader_hlsl_cs(const u8 *program, u32 size, const u32 local[3], u32 shared, ShaderInfo *info, CbufReader *read, void *user);
 
 /* The alpha test's passing outcomes for a D3D11_COMPARISON_FUNC (NEVER 1 .. ALWAYS 8): bit 0 the

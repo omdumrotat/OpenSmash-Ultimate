@@ -1077,6 +1077,7 @@ typedef struct Shader {
     char *hlsl;            /* while compiling */
     char name[64];
     ShaderInfo info;
+    int skin2;          /* two-attribute skinning variant, retained across eviction */
     u32 written_mask, learn_runs;   /* compute: storage buffers it was seen to write, over its first runs */
     struct Shader *next_job;
     volatile LONG queued;  /* in a compiler queue: bumped to the front when its draw waits for it */
@@ -3494,7 +3495,8 @@ static u64 table_hash(const ShaderInfo *info, CbufSource *src) {
 /* What a program is made from (a put-away one whose cache file has gone is translated again from it). */
 typedef struct ShaderSrc { const u8 *p; u32 size; int stage; u32 vs_outputs; const u32 *local; u32 shared; const CbufSource *src; int alpha_tested; } ShaderSrc;
 
-static char *shader_make_hlsl(const ShaderSrc *o, ShaderInfo *info) {
+static char *shader_make_hlsl(const ShaderSrc *o, ShaderInfo *info, int skin2) {
+    if (skin2) return shader_hlsl_skin2(o->p, o->size, o->local, info);
     return o->stage == SHADER_COMPUTE ? shader_hlsl_cs(o->p, o->size, o->local, o->shared, info, read_cbuf_word, (void *)o->src)
          : o->alpha_tested            ? shader_hlsl_alpha_tested(o->p, o->size, o->vs_outputs, info, read_cbuf_word, (void *)o->src)
                                       : shader_hlsl_ex(o->p, o->size, o->stage, o->vs_outputs, info, read_cbuf_word, (void *)o->src);
@@ -3508,7 +3510,7 @@ static Shader *touched(Shader *s, const ShaderSrc *o) {
         if (!s->hlsl && GetFileAttributesA(path) == INVALID_FILE_ATTRIBUTES) {   /* (its file has gone since: made from the program again) */
             ShaderInfo scratch;
             memset(&scratch, 0, sizeof scratch);
-            s->hlsl = shader_make_hlsl(o, &scratch);
+            s->hlsl = shader_make_hlsl(o, &scratch, s->skin2);
         }
         s->asked_ms = 0;   /* (its first use was logged once) */
         s->state = 0;
@@ -3640,11 +3642,25 @@ static void wait_logged(u64 waited_ms, int stage, const char *name) {
 
 /* The shader for the program at guest address g, ready (state 1) or not. alpha_tested: a pixel
  * shader's variant that does the fixed-function alpha test (its own hash, so its own cache file). */
+int motion_active(void);   /* gpu_motion.c */
 static Shader *find_shader_ex(u64 g, int stage, u32 vs_outputs, const CbBinding *stage_cb, const u32 *local, u32 shared, int alpha_tested) {
     /* a compute program has no header: it is translated as if it had one (never read) */
     const u8 *p = stage == SHADER_COMPUTE ? P(u8, g) - 0x50 : P(u8, g);
     u64 key = (u64)stage | (u64)vs_outputs << 4 | (stage == SHADER_COMPUTE ? ((u64)local[0] ^ (u64)local[1] << 11 ^ (u64)local[2] << 22 ^ (u64)shared << 33) << 36 : 0)
             | (u64)(alpha_tested != 0) << 63;
+    /* The same program can be dispatched with different attribute counts.
+     * Include the choice in the fast lookup as well as the disk cache key. */
+    int two_attrs = 0;
+#ifdef __linux__
+    if (stage == SHADER_COMPUTE && local[0] == 256 && local[1] == 1 && local[2] == 1 && !shared &&
+        stage_cb[3].address && stage_cb[3].size >= 24 && !motion_active()) {
+        static int enabled = -1;
+        if (enabled < 0) { const char *e = getenv("SSBU_SKIN2"); enabled = !(e && *e == '0'); }
+        CbufSource bindings = {stage_cb};
+        two_attrs = enabled && read_cbuf_word(&bindings, 3, 20) == 2;
+        if (two_attrs) key |= 1ull << 20;
+    }
+#endif
     ShaderSlot *slot = &shader_slots[((g >> 4) * 0x9E3779B97F4A7C15ull ^ key) >> 50 & (SHADER_SLOTS - 1)];
     if (slot->s && slot->g == g && slot->key == key && slot->print == fingerprint(stage, p, slot->size)) {
         Shader *s = slot->s;
@@ -3659,6 +3675,8 @@ static Shader *find_shader_ex(u64 g, int stage, u32 vs_outputs, const CbBinding 
     u64 h = shader_program_hash(p + skip, size - skip);
     if (stage == SHADER_COMPUTE) h = (h ^ ((u64)local[0] | (u64)local[1] << 16 | (u64)local[2] << 32 | (u64)shared << 40)) * 1099511628211ull;
     u64 program_hash = h;   /* (the shader's name) */
+    int skin2 = two_attrs && h == 0xa47f7bbe6bb410d6ull;
+    if (skin2) h ^= 0x736b696e32000001ull;   /* skin2 revision 1, other shaders keep their cache */
     h = shader_cache_hash(h, p, size, stage);
     u64 key_hash = h;   /* (before the alpha test's salt: the key tools/shader_aot.py knows the program by) */
     /* (the salt changes with the alpha test's code, so cache files of an older form are not used) */
@@ -3680,9 +3698,10 @@ static Shader *find_shader_ex(u64 g, int stage, u32 vs_outputs, const CbBinding 
     *slot = (ShaderSlot){g, key, fingerprint(stage, p, size), size, s};
     snprintf(s->name, sizeof s->name, "%s_%016llx%s", stage == SHADER_VERTEX ? "vs" : stage == SHADER_PIXEL ? "ps" : "cs", program_hash,
              alpha_tested ? "_alphatest" : "");
-    s->hlsl = stage == SHADER_COMPUTE ? shader_hlsl_cs(p, size, local, shared, &s->info, read_cbuf_word, &src)
-            : alpha_tested            ? shader_hlsl_alpha_tested(p, size, vs_outputs, &s->info, read_cbuf_word, &src)
-                                      : shader_hlsl_ex(p, size, stage, vs_outputs, &s->info, read_cbuf_word, &src);
+    s->skin2 = skin2;
+    ShaderSrc source = {p, size, stage, vs_outputs, local, shared, &src, alpha_tested};
+    s->hlsl = shader_make_hlsl(&source, &s->info, skin2);
+    if (skin2) fprintf(stderr, "[gfx] two-attribute skinning shader enabled (SSBU_SKIN2=0 disables it)\n");
     const char *cdump = getenv("SSBU_DUMP_SHADERS");
     if (cdump && stage == SHADER_COMPUTE) {   /* C_<hash>_<local x>x<y>x<z>_<shared>.bin, behind 0x50 zero bytes */
         char path[1024];
@@ -5631,7 +5650,6 @@ void interp_probe_dispatch(u64 program);
 static int interp_probing = -1;
 void motion_draw(u64 vs, u64 ps, u64 data, u32 count, u64 target);   /* (gpu_motion.c: display.ini's motion) */
 void motion_dispatch(u64 program);
-int motion_active(void);
 const void *motion_block(int compute, u32 bank, u32 tex_bank, u64 va, u32 size, void (*read)(u64, u32, void *));
 
 static void bind_resources(const u32 *regs, const CbBinding cb[STAGES][18], int stage, const Shader *s, DrawParams *params) {
